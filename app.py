@@ -82,6 +82,8 @@ selected_mode = st.sidebar.selectbox(
         "📷 OHRC (0.25m) ➔ Lunar Basemap",
         "🗺️ TMC-2 (5.0m) ➔ Lunar Basemap",
         "🌡️ IIRS (80m) ➔ Lunar Basemap",
+        "🌕 Real Spacecraft Data: Tycho Crater (Real Lunar Orbiter)",
+        "🌕 Real Spacecraft Data: South Pole (Chandrayaan Target)",
         "🛰️ 3-Sensor Unified Multi-Layer Fusion Stack",
         "📁 Custom Image Upload"
     ]
@@ -97,10 +99,11 @@ st.markdown(
     "**Team LunarLens** | *Sun-Angle & Scale Invariant Correspondence with Sub-Pixel Accuracy (SIH 2026)*"
 )
 
-# ── MODE 1, 2, 3: INDIVIDUAL SENSORS ──────────────────────────────────────────
-if "➔" in selected_mode:
+# ── MODE 1, 2, 3: SENSORS & REAL DATA ─────────────────────────────────────────
+if "➔" in selected_mode or "Real Spacecraft" in selected_mode:
     if "OHRC" in selected_mode:
         src_path = paths["ohrc"]
+        ref_path = paths["basemap"]
         sensor_info = {
             "name": "OHRC (Orbiter High Resolution Camera)",
             "res": "0.25 m/pixel",
@@ -109,22 +112,48 @@ if "➔" in selected_mode:
         }
     elif "TMC-2" in selected_mode:
         src_path = paths["tmc2"]
+        ref_path = paths["basemap"]
         sensor_info = {
             "name": "TMC-2 (Terrain Mapping Camera 2)",
             "res": "5.0 m/pixel",
             "type": "Stereo Visible (3-Band)",
             "feature": "3D terrain elevation models (DEM), regional elevation context"
         }
-    else: # IIRS
+    elif "IIRS" in selected_mode:
         src_path = paths["iirs"]
+        ref_path = paths["basemap"]
         sensor_info = {
             "name": "IIRS (Imaging Infrared Spectrometer)",
             "res": "80 m/pixel (400× scale difference vs OHRC)",
             "type": "256-Band Hyperspectral IR",
             "feature": "Mineral absorption bands (Pyroxene/Olivine) & Water-Ice detection"
         }
+    elif "Tycho" in selected_mode:
+        src_path = "/Users/dhruv/sih/data/real/real_tycho_source_moving.png"
+        ref_path = "/Users/dhruv/sih/data/real/real_tycho_reference_fixed.png"
+        # Support VPS path if running on VPS
+        if not os.path.exists(src_path):
+            src_path = "/home/ubuntu/lunarlens/data/real/real_tycho_source_moving.png"
+            ref_path = "/home/ubuntu/lunarlens/data/real/real_tycho_reference_fixed.png"
+        sensor_info = {
+            "name": "Real Lunar Orbiter — Tycho Crater",
+            "res": "Genuine Spacecraft Imagery",
+            "type": "Optical Lunar Orbiter",
+            "feature": "Real lunar crater terrain subjected to genuine sun-angle shadows and perspective warp"
+        }
+    else: # South Pole
+        src_path = "/Users/dhruv/sih/data/real/real_lunar_south_pole.jpg"
+        ref_path = "/Users/dhruv/sih/data/real/real_lunar_south_pole.jpg"
+        if not os.path.exists(src_path):
+            src_path = "/home/ubuntu/lunarlens/data/real/real_lunar_south_pole.jpg"
+            ref_path = "/home/ubuntu/lunarlens/data/real/real_lunar_south_pole.jpg"
+        sensor_info = {
+            "name": "Real Lunar South Pole (Shackleton / Boguslawsky)",
+            "res": "Genuine Lunar Reconnaissance Archive",
+            "type": "South Pole Polar Stereo",
+            "feature": "Extreme low sun-angle lighting in Chandrayaan-2/3 landing target region"
+        }
 
-    ref_path = paths["basemap"]
     src_img = load_image(src_path)
     ref_img = load_image(ref_path)
 
