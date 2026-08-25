@@ -1,16 +1,28 @@
 # Core ML
-torch
-torchvision
+torch>=2.0.0
+torchvision>=0.15.0
 
-# Computer Vision & Matching
-opencv-python-headless
-kornia
+# Computer Vision
+opencv-python>=4.8.0
+kornia>=0.7.0
+
+# LightGlue (SuperPoint + LightGlue matcher)
 lightglue @ git+https://github.com/cvg/LightGlue.git
 
-# Image Processing & Utilities
-numpy
-Pillow
-scikit-image
-matplotlib
-streamlit
-tqdm
+# Image Processing
+numpy>=1.24.0
+Pillow>=10.0.0
+scikit-image>=0.21.0
+
+# Geospatial (for real ISRO data later)
+# rasterio>=1.3.0
+# pyproj>=3.6.0
+
+# Visualization
+matplotlib>=3.7.0
+
+# Demo
+streamlit>=1.28.0
+
+# Utilities
+tqdm>=4.65.0
