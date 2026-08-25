@@ -300,17 +300,89 @@ elif "3-Sensor" in selected_mode:
 # ── MODE 5: CUSTOM UPLOAD ─────────────────────────────────────────────────────
 else:
     st.subheader("📁 Upload Your Own Custom Lunar / Satellite Imagery")
+    st.markdown("Upload any moving source image and reference basemap to compute correspondences and registration:")
     col_u1, col_u2 = st.columns(2)
     with col_u1:
-        u_src = st.file_uploader("Upload Source / Moving Image", type=["png", "jpg", "tif", "tiff"])
+        u_src = st.file_uploader("Upload Moving Source Image (e.g. Chandrayaan-2 Strip)", type=["png", "jpg", "tif", "tiff", "jpeg"])
     with col_u2:
-        u_ref = st.file_uploader("Upload Reference / Fixed Basemap", type=["png", "jpg", "tif", "tiff"])
+        u_ref = st.file_uploader("Upload Fixed Reference Basemap", type=["png", "jpg", "tif", "tiff", "jpeg"])
 
     if u_src and u_ref:
         src_img = np.array(Image.open(u_src))
         ref_img = np.array(Image.open(u_ref))
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.image(src_img, caption="Uploaded Source (Moving)", use_container_width=True)
+        with c2:
+            st.image(ref_img, caption="Uploaded Reference (Fixed)", use_container_width=True)
+
         if st.button("🚀 Register Uploaded Images", type="primary"):
-            with st.spinner("Processing custom image registration..."):
+            with st.spinner("Executing neural feature matching, RANSAC inlier filtering & geometric registration..."):
                 results = pipeline.run(src_img, ref_img, save_visuals=False)
-            st.metric("RMSE Accuracy", f"{results['report']['rmse']:.4f} px")
-            st.image(results["blend_overlay"], caption="Registered Output", use_container_width=True)
+
+            report = results["report"]
+
+            st.markdown("---")
+            st.header("📊 Full ISRO Deliverables & Quantitative Scorecard")
+
+            m1, m2, m3, m4 = st.columns(4)
+            with m1:
+                st.metric(
+                    label="RMSE Accuracy",
+                    value=f"{report['rmse']:.4f} px",
+                    delta="< 0.5 px (Sub-pixel)" if report["sub_pixel_achieved"] else "Acceptable (< 1.0 px)",
+                    delta_color="normal" if report["sub_pixel_achieved"] else "inverse"
+                )
+            with m2:
+                st.metric(
+                    label="Inlier Matches",
+                    value=f"{report['inlier_match_count']}",
+                    delta=f"Total Candidates: {report['total_matches']}"
+                )
+            with m3:
+                st.metric(
+                    label="Inlier Consistency Ratio",
+                    value=f"{report['inlier_ratio']*100:.1f}%",
+                    delta="High Geometric Agreement" if report['inlier_ratio'] > 0.6 else "Moderate"
+                )
+            with m4:
+                st.metric(
+                    label="Processing Latency",
+                    value=f"{report['elapsed_time_sec']:.2f} s",
+                    delta=f"{DEVICE.type.upper()} Engine"
+                )
+
+            tab1, tab2, tab3 = st.tabs(["🔗 Feature Correspondences", "🗺️ Co-Registered Overlay", "📐 Homography Matrix"])
+
+            with tab1:
+                st.subheader("LightGlue Matches (Green: Verified Inliers)")
+                matches_vis = draw_matches_side_by_side(
+                    results["source_raw"],
+                    results["reference_raw"],
+                    results["match_result"]["source_keypoints"],
+                    results["match_result"]["reference_keypoints"],
+                    inlier_mask=results["verify_result"]["inlier_mask"]
+                )
+                st.image(matches_vis, use_container_width=True)
+
+            with tab2:
+                st.subheader("Interactive Alignment Layer")
+                alpha = st.slider("Source Layer Opacity", 0.0, 1.0, 0.5, 0.05, key="custom_alpha")
+                blend, false_col = create_blended_overlay(results["warped_source"], results["reference_raw"], alpha=alpha)
+
+                c_o1, c_o2 = st.columns(2)
+                with c_o1:
+                    st.image(blend, caption="Alpha Blend Overlay (Aligned Features)", use_container_width=True)
+                with c_o2:
+                    st.image(false_col, caption="False Color Map (Red: Ref, Cyan: Warped)", use_container_width=True)
+
+            with tab3:
+                st.subheader("Estimated 3x3 Homography Matrix (H)")
+                if results["homography"] is not None:
+                    st.code(np.array2string(results["homography"], precision=6, suppress_small=True))
+                    st.markdown(f"**Median Reprojection Error:** `{report['median_error']:.4f} px`")
+                    st.markdown(f"**Max Reprojection Error:** `{report['max_error']:.4f} px`")
+                    st.markdown(f"**Spatial Grid Uniformity Coverage:** `{report['distribution_coverage']*100:.1f}%`")
+                else:
+                    st.error("Homography estimation failed.")
