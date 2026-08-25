@@ -1,0 +1,16 @@
+# Core ML
+torch
+torchvision
+
+# Computer Vision & Matching
+opencv-python-headless
+kornia
+lightglue @ git+https://github.com/cvg/LightGlue.git
+
+# Image Processing & Utilities
+numpy
+Pillow
+scikit-image
+matplotlib
+streamlit
+tqdm

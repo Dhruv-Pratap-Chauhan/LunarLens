@@ -1,0 +1,89 @@
+"""
+Global Configuration for Chandrayaan-2 Image Registration Pipeline.
+
+Change DEVICE and MODEL_SIZE to scale from prototype to full version.
+"""
+
+import torch
+import os
+
+# ── DEVICE SELECTION ──────────────────────────────────────────────────────────
+# "mps"  → Apple M1/M2 GPU (prototype on Mac)
+# "cuda" → NVIDIA GPU (RTX 5050 for final)
+# "cpu"  → Fallback
+
+def get_device():
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        return torch.device("mps")
+    else:
+        return torch.device("cpu")
+
+DEVICE = get_device()
+
+# ── MODEL SIZE ────────────────────────────────────────────────────────────────
+# "light" → Prototype variants (M1, 8GB)
+# "full"  → Original full-weight models (RTX 5050, 16GB)
+MODEL_SIZE = "light"
+
+# ── MODEL CONFIGS ─────────────────────────────────────────────────────────────
+MODELS = {
+    "light": {
+        "dinov2_variant": "dinov2_vits14",        # 85MB
+        "lightglue_features": "superpoint",        # SuperPoint + LightGlue
+        "max_keypoints": 1024,                     # Max keypoints per image
+        "max_image_size": 1024,                    # Downscale images to this
+        "mc_dropout_passes": 10,                   # Uncertainty estimation
+        "sam_enabled": False,                      # Too heavy for 8GB
+    },
+    "full": {
+        "dinov2_variant": "dinov2_vitb14",         # 330MB
+        "lightglue_features": "superpoint",        # Or switch to LoFTR
+        "max_keypoints": 2048,
+        "max_image_size": 4096,
+        "mc_dropout_passes": 50,
+        "sam_enabled": True,
+    }
+}
+
+def get_model_config():
+    return MODELS[MODEL_SIZE]
+
+# ── PATHS ─────────────────────────────────────────────────────────────────────
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR     = os.path.join(PROJECT_ROOT, "data")
+SAMPLE_DIR   = os.path.join(DATA_DIR, "sample")
+OUTPUT_DIR   = os.path.join(PROJECT_ROOT, "output")
+
+# Create dirs if needed
+os.makedirs(SAMPLE_DIR, exist_ok=True)
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# ── REGISTRATION PARAMS ──────────────────────────────────────────────────────
+RANSAC_THRESHOLD   = 3.0      # RANSAC reprojection threshold in pixels
+RANSAC_CONFIDENCE  = 0.999    # RANSAC confidence level
+MIN_MATCHES        = 10       # Minimum matches to attempt registration
+SUBPIXEL_TARGET    = 0.5      # Target accuracy in pixels
+
+# ── PRINT CONFIG ON IMPORT ────────────────────────────────────────────────────
+def print_config():
+    cfg = get_model_config()
+    print("=" * 50)
+    print("  Chandrayaan-2 Image Registration — Config")
+    print("=" * 50)
+    print(f"  Device:          {DEVICE}")
+    print(f"  Model Size:      {MODEL_SIZE}")
+    print(f"  DINOv2:          {cfg['dinov2_variant']}")
+    print(f"  Matcher:         LightGlue ({cfg['lightglue_features']})")
+    print(f"  Max Keypoints:   {cfg['max_keypoints']}")
+    print(f"  Max Image Size:  {cfg['max_image_size']}px")
+    print(f"  MC Dropout:      {cfg['mc_dropout_passes']} passes")
+    print(f"  SAM Enabled:     {cfg['sam_enabled']}")
+    print(f"  RANSAC Thresh:   {RANSAC_THRESHOLD}px")
+    print(f"  Output Dir:      {OUTPUT_DIR}")
+    print("=" * 50)
+
+
+if __name__ == "__main__":
+    print_config()
