@@ -166,7 +166,8 @@ def check_distribution_uniformity(keypoints: np.ndarray,
     }
 
 
-def verify_matches(match_result: dict, image_shape: tuple) -> dict:
+def verify_matches(match_result: dict, image_shape: tuple,
+                    ransac_threshold: float = None) -> dict:
     """
     Full geometric verification pipeline.
     
@@ -177,6 +178,8 @@ def verify_matches(match_result: dict, image_shape: tuple) -> dict:
     Args:
         match_result: Output from matcher.match()
         image_shape: (H, W) of source image
+        ransac_threshold: RANSAC reprojection threshold (pixels).
+                          If None, uses global default from config.
     
     Returns:
         Combined verification results
@@ -185,7 +188,8 @@ def verify_matches(match_result: dict, image_shape: tuple) -> dict:
     ref_pts = match_result["reference_keypoints"]
     
     # Step 1: RANSAC
-    ransac_result = ransac_homography(src_pts, ref_pts)
+    ransac_result = ransac_homography(src_pts, ref_pts,
+                                      threshold=ransac_threshold)
     
     # Step 2: Reprojection errors on inliers
     errors = np.array([])

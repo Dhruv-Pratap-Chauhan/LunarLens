@@ -51,13 +51,15 @@ def compute_median_error(errors: np.ndarray) -> float:
 
 
 def generate_evaluation_report(verification_result: dict,
-                                match_result: dict = None) -> dict:
+                                match_result: dict = None,
+                                uncertainty_result: dict = None) -> dict:
     """
     Generate a complete evaluation report.
     
     Args:
         verification_result: Output from geometric_verify.verify_matches()
         match_result: Optional, output from matcher.match()
+        uncertainty_result: Optional, output from uncertainty.estimate_uncertainty()
     
     Returns:
         Complete evaluation report dict
@@ -91,6 +93,12 @@ def generate_evaluation_report(verification_result: dict,
         report["source_keypoints_detected"] = match_result.get("source_total_keypoints", 0)
         report["reference_keypoints_detected"] = match_result.get("reference_total_keypoints", 0)
     
+    # Add MC Dropout Uncertainty stats if available
+    if uncertainty_result:
+        report["mean_confidence"] = uncertainty_result.get("mean_confidence", 0.0)
+        report["high_confidence_count"] = uncertainty_result.get("high_confidence_count", 0)
+        report["low_confidence_count"] = uncertainty_result.get("low_confidence_count", 0)
+        
     return report
 
 
@@ -131,5 +139,17 @@ def print_report(report: dict):
     if report.get("source_keypoints_detected"):
         print(f"\n      Source keypoints:  {report['source_keypoints_detected']}")
         print(f"      Ref keypoints:    {report['reference_keypoints_detected']}")
+        
+    if "mean_confidence" in report:
+        print("\n  ── Uncertainty Estimation (MC Dropout) ─────────")
+        conf = report['mean_confidence']
+        print(f"  {'✅' if conf > 0.7 else '⚠️'}  Mean Confidence:   {conf:.3f}")
+        print(f"      High Conf Points: {report['high_confidence_count']}")
+        print(f"      Low Conf Points:  {report['low_confidence_count']}")
+    
+    if "dinov2_similarity" in report:
+        print("\n  ── Cross-Modal Semantic Analysis ───────────────")
+        sim = report['dinov2_similarity']
+        print(f"  {'✅' if sim > 0.5 else '⚠️'}  DINOv2 Similarity: {sim:.3f}")
     
     print("\n" + "=" * 55)

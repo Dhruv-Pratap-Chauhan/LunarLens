@@ -37,15 +37,16 @@
 
 ## 🧠 Model Variants — What We Use vs Full Version
 
-| Component | Prototype (M1 / 8GB) | Full Version (RTX 5050 / 16GB) | Why Prototype is Lighter |
+| Component | Prototype (M1 / 8GB) | Full Version (RTX 5050 / 16GB / 32GB) | Why Prototype is Lighter |
 |---|---|---|---|
 | **Feature Detector** | SuperPoint (default weights) | SuperPoint (same) | Already lightweight, no change needed |
 | **Matcher** | LightGlue (light) | LightGlue or LoFTR (full) | LightGlue is 3× faster, same accuracy |
-| **Cross-Modal Embeddings** | DINOv2 ViT-S/14 (~85MB) | DINOv2 ViT-B/14 (~330MB) | ViT-S fits in 8GB, ViT-B needs more |
-| **Segmentation (SAM)** | Skipped in v1 prototype | SAM ViT-B (~375MB) | Too heavy for 8GB with other models loaded |
-| **RANSAC** | OpenCV cv2.findHomography | Same | CPU-only, runs anywhere |
-| **Uncertainty (MC Dropout)** | 10 forward passes | 50 forward passes | Fewer passes = less memory |
+| **Cross-Modal Embeddings** | ✅ **DINOv2 ViT-S/14** (~85MB) | DINOv2 ViT-B/14 (~330MB) | ViT-S fits in 8GB, ViT-B needs more |
+| **Segmentation (SAM)** | ❌ Skipped in v1 prototype | SAM ViT-B (~375MB) | Too heavy for 8GB with other models loaded |
+| **RANSAC** | ✅ cv2.findHomography | Same | CPU-only, runs anywhere |
+| **Uncertainty (MC Dropout)**| ✅ **10 forward passes** | 50 forward passes | Fewer passes = less memory |
 | **Image Resolution** | Downscaled to 1024×1024 max | Full resolution (up to 4096×4096) | Memory constraint |
+| **Scale Variation** | ✅ **Hierarchical 3-Stage** | Hierarchical 5-Stage Tiled | 3-stage (256/512/1024) works on M1 |
 
 ---
 
@@ -63,7 +64,7 @@ Total:         ~535 MB  ✅ Comfortable
 ```
 
 ```
-RTX 5050 (16GB RAM + dedicated VRAM):
+RTX 5050 / 32GB GPU:
 SuperPoint:    ~50 MB
 LightGlue:     ~100 MB  (or LoFTR ~200MB)
 DINOv2 ViT-B:  ~330 MB
@@ -75,13 +76,13 @@ Total:         ~1.65 GB  ✅ Plenty of room
 
 ---
 
-## 🔄 What Changes When Moving to RTX 5050
+## 🔄 What Changes When Moving to 32GB GPU
 
-| Step | On M1 (now) | On RTX 5050 (later) |
+| Step | On M1 (now) | On 32GB GPU (later) |
 |---|---|---|
 | Device | `mps` or `cpu` | `cuda` |
 | DINOv2 variant | `dinov2_vits14` | `dinov2_vitb14` |
-| Image max size | 1024 px | 4096 px |
+| Image max size | 1024 px | 4096 px (Tiled) |
 | SAM | Disabled | Enabled (ViT-B) |
 | MC Dropout passes | 10 | 50 |
 | Batch matching | 1 pair at a time | Can do 4-8 pairs |

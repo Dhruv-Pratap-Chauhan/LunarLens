@@ -94,7 +94,7 @@ def normalize_intensity(img: np.ndarray) -> np.ndarray:
     return (img - min_val) / (max_val - min_val)
 
 
-def preprocess_for_matching(img: np.ndarray) -> np.ndarray:
+def preprocess_for_matching(img: np.ndarray, clip_limit: float = 3.0) -> np.ndarray:
     """
     Full preprocessing pipeline for a lunar image before matching.
     
@@ -105,6 +105,7 @@ def preprocess_for_matching(img: np.ndarray) -> np.ndarray:
     
     Args:
         img: Grayscale image (float32 [0,1])
+        clip_limit: CLAHE contrast clip limit (configurable via sidebar)
     
     Returns:
         Preprocessed image ready for feature matching
@@ -116,7 +117,7 @@ def preprocess_for_matching(img: np.ndarray) -> np.ndarray:
     # This is our prototype illumination normalizer
     # Simulates what SPICE sun-angle correction would do:
     # making features visible regardless of lighting conditions
-    img = apply_clahe(img, clip_limit=3.0, grid_size=(8, 8))
+    img = apply_clahe(img, clip_limit=clip_limit, grid_size=(8, 8))
     
     # Step 3: Light blur to reduce sensor noise
     img = gaussian_blur(img, kernel_size=3)
@@ -124,13 +125,19 @@ def preprocess_for_matching(img: np.ndarray) -> np.ndarray:
     return img
 
 
-def preprocess_pair(source: np.ndarray, reference: np.ndarray) -> tuple:
+def preprocess_pair(source: np.ndarray, reference: np.ndarray,
+                    clip_limit: float = 3.0) -> tuple:
     """
     Preprocess both source and reference images.
+    
+    Args:
+        source: Source grayscale image
+        reference: Reference grayscale image
+        clip_limit: CLAHE contrast clip limit (configurable via sidebar)
     
     Returns:
         (preprocessed_source, preprocessed_reference)
     """
-    src_processed = preprocess_for_matching(source)
-    ref_processed = preprocess_for_matching(reference)
+    src_processed = preprocess_for_matching(source, clip_limit=clip_limit)
+    ref_processed = preprocess_for_matching(reference, clip_limit=clip_limit)
     return src_processed, ref_processed
