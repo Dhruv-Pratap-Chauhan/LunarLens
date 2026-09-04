@@ -24,6 +24,7 @@ from src.evaluation import generate_evaluation_report, print_report
 from src.visualize import draw_matches_side_by_side, plot_registration_dashboard
 from src.uncertainty import estimate_uncertainty
 from src.hierarchical import HierarchicalMatcher
+from src.scale_pyramid import ScalePyramidMatcher
 
 
 class LunarRegistrationPipeline:
@@ -38,6 +39,7 @@ class LunarRegistrationPipeline:
         print("\n🚀 Initializing Chandrayaan-2 Registration Engine...")
         self.matcher = LunarMatcher(device=device)
         self.hierarchical = HierarchicalMatcher(self.matcher)
+        self.scale_pyramid = ScalePyramidMatcher(self.matcher)
         self.cfg = get_model_config()
         print("✅ Pipeline ready.\n")
 
@@ -51,6 +53,9 @@ class LunarRegistrationPipeline:
         ransac_thresh: float = None,
         enable_mc_dropout: bool = True,
         enable_hierarchical: bool = False,
+        scale_ratio: float | None = None,
+        source_gsd: float | None = None,
+        reference_gsd: float | None = None,
         progress_callback=None,
     ) -> dict:
         """
@@ -64,7 +69,15 @@ class LunarRegistrationPipeline:
             clahe_clip: CLAHE contrast clip limit (from sidebar slider)
             ransac_thresh: RANSAC reprojection threshold in pixels (from sidebar slider)
             enable_mc_dropout: Whether to run MC Dropout uncertainty estimation
-            enable_hierarchical: Whether to use hierarchical coarse-to-fine matching
+            enable_hierarchical: Route matching through the scale-bridging
+                pyramid (scale normalisation + pre-warped refinement) instead
+                of a single full-resolution pass.
+            scale_ratio: (reference GSD / source GSD) when known. Values > 1
+                mean the source is finer. If None and the bridge is enabled,
+                the ratio is recovered by search.
+            source_gsd, reference_gsd: ground sample distances in metres per
+                pixel. If both are given they define scale_ratio directly,
+                which is faster and more reliable than searching.
             progress_callback: Optional callable(step_idx, total_steps, message)
                 invoked as each of the 6 stages begins (drives UI progress)
 
@@ -117,16 +130,33 @@ class LunarRegistrationPipeline:
         _step(3, "DINOv2 cross-modal analysis + SuperPoint/LightGlue matching")
         hierarchical_stages = None
 
+        scale_info = None
+
         if enable_hierarchical:
-            print("      Using hierarchical coarse-to-fine pipeline (3 stages)...")
-            hier_result = self.hierarchical.match_hierarchical(
-                source_prep, reference_prep, ransac_threshold=ransac_thresh
+            # Sensor GSDs, when known, define the scale ratio exactly — far more
+            # reliable than recovering it from the images.
+            if scale_ratio is None and source_gsd and reference_gsd:
+                scale_ratio = float(reference_gsd) / float(source_gsd)
+                print(f"      Scale ratio from sensor GSD: {scale_ratio:.2f}x "
+                      f"({source_gsd:g} m/px -> {reference_gsd:g} m/px)")
+
+            print("      Using scale-bridging pyramid (normalise scale, then refine)...")
+            hier_result = self.scale_pyramid.match(
+                source_prep, reference_prep,
+                scale_ratio=scale_ratio, ransac_threshold=ransac_thresh,
             )
             hierarchical_stages = hier_result.get("stages", [])
             match_result = hier_result["match_result"]
             # Already a full verify dict in original coords (errors, distribution)
             verify_result = hier_result["verify_result"]
             H = verify_result.get("homography")
+            scale_info = {
+                "scale_ratio_used": hier_result.get("scale_ratio_used"),
+                "scale_search": hier_result.get("scale_search") or [],
+                "scale_ratio_source": ("metadata" if (source_gsd and reference_gsd)
+                                       else "supplied" if scale_ratio is not None
+                                       else "estimated"),
+            }
             print(f"      Verified {verify_result.get('num_inliers', 0)} inliers "
                   f"({verify_result.get('inlier_ratio', 0.0)*100:.1f}%).")
         else:
@@ -195,6 +225,10 @@ class LunarRegistrationPipeline:
         # Add DINOv2 similarity to report
         if "dinov2_similarity" in (match_result or {}):
             report["dinov2_similarity"] = match_result["dinov2_similarity"]
+
+        # Scale-bridge diagnostics: what ratio was used and where it came from
+        if scale_info:
+            report.update(scale_info)
 
         # Add hierarchical stage info
         if hierarchical_stages:

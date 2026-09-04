@@ -9,6 +9,7 @@ methodology needed to reproduce and to interpret the numbers.
 - [4. Full results](#4-full-results)
 - [5. The control experiment](#5-the-control-experiment)
 - [6. Estimator selection](#6-estimator-selection)
+- [6a. Scale-gap sweep](#6a-scale-gap-sweep)
 - [7. Effect of hierarchical matching](#7-effect-of-hierarchical-matching)
 - [8. Effect of the RANSAC threshold](#8-effect-of-the-ransac-threshold)
 - [9. How to read these numbers](#9-how-to-read-these-numbers)
@@ -184,6 +185,55 @@ Set in `HOMOGRAPHY_METHOD`, `src/geometric_verify.py`.
 
 ---
 
+## 6a. Scale-gap sweep
+
+The core brief is correspondence across sensors whose resolutions differ by
+orders of magnitude. This isolates scale as the *only* variable: the reference
+is the source downsampled by R, the source is rotated by a known 8°, so ground
+truth is exact and every other factor is held constant. Real Kaguya Terrain
+Camera imagery over Copernicus.
+
+**Source 1380 x 1380 px** (GT RMSE, px):
+
+| Scale ratio | Reference | Old hierarchical | **Scale pyramid** |
+|---|---|---|---|
+| 2x | 690 px | 0.225 | **0.063** |
+| 4x | 345 px | 0.453 | **0.089** |
+| 8x | 172 px | 0.884 | **0.250** |
+| 12x | 115 px | 0.616 | **0.199** |
+| 16x | 86 px | fails | fails |
+
+**Source 690 x 690 px**:
+
+| Scale ratio | Reference | Old hierarchical | **Scale pyramid** |
+|---|---|---|---|
+| 2x | 345 px | 0.341 | **0.066** |
+| 4x | 172 px | 0.810 | **0.260** |
+| 8x | 86 px | fails | fails |
+
+Two results matter here.
+
+**Sub-pixel is maintained across the whole workable range.** The scale pyramid
+stays between 0.06 and 0.26 px from 2x to 12x, where the previous path degraded
+past 0.5 px from 4x onward — a 3–5x improvement at every ratio, and it also
+returns 30–90% more inliers.
+
+**The ceiling is pixel-count, not algorithmic.** A 690 px source stops at 4x; a
+1380 px source reaches 12x. The limit tracks
+
+```
+max_ratio  ~  min(source dimension) / 160
+```
+
+Extrapolating, a full OHRC strip at ~12,000 px reaches roughly 75x, placing
+OHRC → TMC-2 (20x) comfortably in range — *provided the full strip is used
+rather than a crop*. A 1024 px OHRC frame covers 256 m of ground; resampled to
+IIRS's 80 m/px that is 3x3 pixels, and nothing remains to match. This is an
+information limit, and it is why a three-sensor stack must be registered as a
+chain (OHRC → TMC-2 → IIRS) rather than end to end.
+
+---
+
 ## 7. Effect of hierarchical matching
 
 Enabling 3-stage coarse-to-fine, by dataset (GT RMSE, px):
@@ -255,3 +305,21 @@ Their value is shown by what they caught during development: before they
 existed, four datasets returned "successful" registrations with ground-truth
 errors between 725 and 46,000 px, from matrices fitted to 4–5 clustered points
 that scored excellent inlier RMSE.
+
+**Two defects these measurements exposed**, both invisible to the conventional
+metric and worth recording:
+
+1. *Degenerate homographies scored well.* A matrix fitted to four clustered
+   points folds the image while achieving an excellent inlier RMSE, because the
+   error is computed on the very points that defined it. Only ground-truth
+   comparison revealed errors up to 46,000 px. Fixed by `validate_homography`.
+2. *A floating-point epsilon silently destroyed images.* The normaliser tested
+   `if img.max() > 1.0: img /= 255`; interpolation can push a float image's
+   maximum to 1.0000001, which divided the image by 255 and left it near-black.
+   SuperPoint returned zero keypoints and the pair was reported as
+   *unregisterable* rather than *corrupted*. One dataset failed for this reason
+   across every configuration until the cause was found. Fixed by
+   `_to_unit_range`, after which acceptance went from 8/9 to **9/9**.
+
+Both are the kind of failure that a metric measuring only its own inliers can
+never surface, which is the argument for holding ground truth alongside it.

@@ -281,36 +281,103 @@ report.
 
 ---
 
-## 5. Hierarchical coarse-to-fine matching
+## 5. Scale bridging
 
-`src/hierarchical.py` — optional, toggled in the sidebar.
+`src/scale_pyramid.py` — the component that addresses the core brief:
+correspondence across sensors whose ground sample distances differ by orders of
+magnitude. OHRC 0.25 m, TMC-2 5 m and IIRS 80 m are 20x, 16x and 320x apart.
 
-Three passes at increasing resolution, each initialised from the previous:
+### 5.1 Why the original hierarchical matcher did not solve this
 
-| Stage | Resolution | Purpose |
+`src/hierarchical.py` resizes *both* images to 256, then 512, then 1024 px.
+Scaling both by the same factor leaves the ratio between them unchanged — a 20x
+gap is still 20x at every level. That ladder delivers progressive refinement and
+tolerance to large misalignment, both genuinely useful, but it does not bridge
+scale. Measurements confirmed it: failure beyond roughly 3x, and an early
+64x pairing failed outright.
+
+### 5.2 The physical constraint
+
+Two images can only be matched where they share spatial frequencies. A feature
+0.5 m across exists in an OHRC frame and is simply *absent* from an IIRS pixel
+that integrates 80 m of ground — not faint, absent. No matcher recovers a
+correspondence that has no counterpart.
+
+The only route is to bring both to a common ground scale, which means
+downsampling the finer image until its content band overlaps the coarser one's.
+That is not a workaround; it is a physical requirement.
+
+### 5.3 The algorithm
+
+1. **Determine the scale ratio**, defined as `reference GSD / source GSD`. From
+   sensor metadata when available — exact and free. Otherwise recovered by
+   searching candidate ratios in log space, scoring each by how many
+   geometrically consistent matches it yields. A wrong ratio leaves the content
+   bands non-overlapping and scores poorly, so the signal is strong.
+2. **Normalise** by resampling the finer image with `INTER_AREA`, which averages
+   over the source footprint — the same operation a coarser sensor performs
+   physically. The matcher then never faces more than a ~1:1 content gap.
+3. **Localise coarsely** at the common scale, falling back to progressively
+   smaller working sizes if the first attempt finds nothing: a large initial
+   misalignment is easier to capture when both images are small, because the
+   residual shrinks with the pixel grid.
+4. **Refine** with pre-warped passes at increasing resolution, each facing only
+   a small residual, composing every transform back into original coordinates.
+
+The search is **lazy and biased toward unity**. Unity is evaluated first, and if
+it already matches confidently (≥ 40 inliers) the search is skipped entirely —
+most pairs are near the same ground scale, and searching an already-good pair
+costs a dozen matcher passes while risking a worse answer drawn from
+coarse-stage noise. A non-unity ratio must beat the unity baseline by 30% to be
+adopted. Both guards were added after blind search degraded pairs that had
+previously worked.
+
+### 5.4 The pixel-count limit
+
+Downsampling costs pixels. The usable ratio is bounded by the source's own size:
+
+```
+max_ratio  ~  min(source_width, source_height) / 160
+```
+
+Measured, on real Kaguya imagery: a 690 px source bridges 4x; a 1380 px source
+bridges 12x. Extrapolating, a full OHRC strip at ~12,000 px reaches roughly 75x,
+which puts OHRC to TMC-2 (20x) comfortably in range — **provided the full strip
+is used rather than a crop**. A 1024 px OHRC frame covers 256 m; at IIRS's
+80 m/px that is 3x3 pixels, and nothing remains to match.
+
+This is an information limit, not an algorithmic one.
+
+### 5.5 Consequence for a three-sensor stack
+
+OHRC to IIRS directly is not solvable at any realistic frame size. The correct
+structure is a **chain**: OHRC → TMC-2 (20x) and TMC-2 → IIRS (16x), each within
+range, composing the two transforms to relate OHRC to IIRS. Registering every
+sensor to a common intermediate-resolution reference achieves the same thing and
+is what Mode 2 does.
+
+### 5.6 Measured effect
+
+Scale is the only variable; ground truth exact ([BENCHMARKS.md](BENCHMARKS.md)):
+
+| Ratio | Old hierarchical | Scale pyramid |
 |---|---|---|
-| Coarse | 256 px | Approximate alignment — find the region |
-| Medium | 512 px | Refine |
-| Fine | 1024 px | Sub-pixel lock |
+| 2x | 0.225 px | **0.063 px** |
+| 4x | 0.453 px | **0.089 px** |
+| 8x | 0.884 px | **0.250 px** |
+| 12x | 0.616 px | **0.199 px** |
 
-After each stage the source is **pre-warped** by the current estimate, so the
-next stage sees a nearly-aligned pair and only has to find a small residual.
-This is what lets a large scale gap be bridged: at 256 px a high-resolution
-patch and a coarse basemap are closer in effective resolution, so matching
-succeeds where it would fail at full size.
+Sub-pixel throughout, where the previous path degraded past 0.5 px from 4x
+onward.
 
-**The coordinate-frame subtlety.** Each stage runs on images that have been
-both *scaled* and *pre-warped*. Its keypoints are therefore in that stage's
-frame, not the original one. Returning them directly produces `RMSE = inf` and
-zero grid coverage — the failure this module originally had. `_finalize()` maps
-every stage's keypoints back to original image coordinates by composing the
-inverse scale and inverse pre-warp matrices, so the reported metrics and the
-correspondence visualisation are all in one consistent frame.
+### 5.7 Coordinate-frame bookkeeping
 
-Measured effect (see [BENCHMARKS.md](BENCHMARKS.md)): hierarchical roughly
-halves the error on hard cross-modal pairs — the LOLA-to-WAC case improves from
-2.10 px to 1.11 px — at roughly double the runtime. It is off by default because
-most pairs do not need it.
+Every stage runs on images that have been scaled, capped and pre-warped, so its
+keypoints live in that stage's frame rather than the original. Returning them
+directly yields `RMSE = inf` and zero grid coverage — the failure the original
+hierarchical module shipped with. Both matchers now map keypoints back to
+original coordinates by composing the inverse scale, cap and pre-warp matrices,
+so metrics and the correspondence visualisation share one consistent frame.
 
 ---
 
@@ -511,7 +578,8 @@ from the module location, so the code runs unchanged on any machine.
 | `src/preprocessing.py` | CLAHE, unsharp, intensity normalisation, `preprocess_pair` |
 | `src/matcher.py` | `LunarMatcher` — DINOv2 + SuperPoint + LightGlue |
 | `src/geometric_verify.py` | LO-RANSAC, `validate_homography`, acceptance gates, grid uniformity |
-| `src/hierarchical.py` | 3-stage coarse-to-fine with coordinate-frame restoration |
+| `src/scale_pyramid.py` | Scale-ratio estimation, common-GSD normalisation, pre-warped refinement |
+| `src/hierarchical.py` | Original 3-stage coarse-to-fine (retained; superseded for scale gaps) |
 | `src/uncertainty.py` | Monte Carlo Dropout confidence |
 | `src/registration.py` | Warping, alpha blend, false-colour overlay |
 | `src/evaluation.py` | RMSE, inlier ratio, error statistics, report assembly |
@@ -552,7 +620,20 @@ choice can be re-examined rather than inherited on faith.
 reproducible and an upstream push cannot change what executes.
 
 **Engine independent of UI.** `src/` has no Streamlit import. The dashboard is
-one consumer among several possible ones.
+one consumer among several possible ones. The matcher contract is deliberately
+narrow (see [ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path)) so a stronger
+model is a new class rather than a refactor.
+
+**Never infer data semantics from a floating-point comparison.** The image
+normaliser originally tested `if img.max() > 1.0: img /= 255`. Resampling a
+float image whose maximum is exactly 1.0 can overshoot to 1.0000001 through
+ordinary interpolation rounding — which tripped that test, divided a perfectly
+good image by 255, and left it near-black. SuperPoint then returned zero
+keypoints, the registration was rejected, and every metric reported a
+*difficult pair* rather than a destroyed input. `_to_unit_range()` now decides
+on dtype and magnitude with a wide margin, then clamps. The lesson generalises:
+a one-part-in-ten-million numerical artefact must never change how data is
+interpreted.
 
 **Results in session state.** Streamlit re-runs the whole script on every widget
 interaction. Results are stored in `st.session_state` so touching a slider or a
@@ -562,9 +643,11 @@ tab never discards a completed run.
 
 ## 12. Known limitations
 
-- **Scale gaps beyond roughly 3x** defeat single-pass sparse matching. The
-  hierarchical mode extends this but does not remove the limit. A 64x gap
-  (sub-metre NAC against a 100 m/px basemap) does not register.
+- **Scale gaps are bounded by source pixel count**, at roughly
+  `min(source dimension) / 160`. The scale pyramid reaches 12x on a 1380 px
+  source and stays sub-pixel throughout; a small frame cannot go further, and
+  OHRC-to-IIRS directly (320x) is unreachable at any realistic frame size —
+  register through TMC-2 instead (§5.5).
 - **Cross-mission residual.** Registering products from different archives
   carries a ~2–4 px floor that is *real georeferencing disagreement*, not
   pipeline error — quantified in [BENCHMARKS.md](BENCHMARKS.md).

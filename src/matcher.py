@@ -20,6 +20,31 @@ from lightglue.utils import numpy_image_to_torch
 from src.config import DEVICE, get_model_config, DINOV2_HUB_REPO
 
 
+def _to_unit_range(img: np.ndarray) -> np.ndarray:
+    """
+    Normalise an image to float32 in [0, 1], whatever it arrives as.
+
+    The obvious test — `if img.max() > 1.0: img /= 255` — is subtly wrong on
+    float input and caused a total, silent failure. Resampling a float image
+    whose maximum is exactly 1.0 can overshoot to 1.0000001 through ordinary
+    interpolation rounding; that trips the test, the array is divided by 255,
+    and a perfectly good image becomes near-black. SuperPoint then finds zero
+    keypoints, registration is rejected, and nothing in the metrics reveals
+    that the input was destroyed rather than merely difficult.
+
+    Decide on dtype and magnitude instead, then clamp, so a floating-point
+    epsilon can never change the interpretation of the data.
+    """
+    if img.dtype == np.uint8:
+        return (img.astype(np.float32) / 255.0)
+    if img.dtype == np.uint16:
+        return (img.astype(np.float32) / 65535.0)
+    out = img.astype(np.float32, copy=False)
+    if out.size and float(out.max()) > 1.5:      # genuinely 0-255 stored as float
+        out = out / 255.0
+    return np.clip(out, 0.0, 1.0)
+
+
 class LunarMatcher:
     """
     Feature matching engine for lunar image registration.
@@ -32,6 +57,7 @@ class LunarMatcher:
         cfg = get_model_config()
         self.max_keypoints = cfg["max_keypoints"]
         self.dinov2_variant = cfg["dinov2_variant"]
+        self._cpu_extractor = None   # lazily built; see _extract_robust
 
         # ── Load DINOv2 Foundation Model ──────────────────────────────
         print(f"  Loading DINOv2 ({self.dinov2_variant})...")
@@ -55,7 +81,7 @@ class LunarMatcher:
 
         print(f"  ✓ Full matcher ready on {self.device}")
 
-    def _prepare_image(self, img: np.ndarray) -> torch.Tensor:
+    def _prepare_image(self, img: np.ndarray, device=None) -> torch.Tensor:
         """
         Convert numpy image to torch tensor for LightGlue.
 
@@ -65,23 +91,25 @@ class LunarMatcher:
         Returns:
             Torch tensor (1, 1, H, W) on device
         """
-        if img.dtype != np.float32:
-            img = img.astype(np.float32)
+        img = _to_unit_range(img)
 
-        # Ensure [0, 1] range
-        if img.max() > 1.0:
-            img = img / 255.0
-
-        # LightGlue expects (H, W) or (C, H, W)
-        if len(img.shape) == 2:
-            # Grayscale: add channel dim
-            tensor = torch.from_numpy(img).unsqueeze(0).unsqueeze(0)
-        elif len(img.shape) == 3:
-            # Color: convert to grayscale first
+        if len(img.shape) == 3:
             img = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-            tensor = torch.from_numpy(img).unsqueeze(0).unsqueeze(0)
 
-        return tensor.to(self.device)
+        # SuperPoint's encoder downsamples by 8. A side that is not a multiple
+        # of 8 leaves the detection head and the descriptor grid disagreeing on
+        # shape, and the extractor silently returns *zero* keypoints — which
+        # surfaces downstream as "no matches" and is indistinguishable from a
+        # genuine failure to find correspondence. Trimming a few edge rows or
+        # columns is lossless in every way that matters and removes the whole
+        # failure class.
+        h, w = img.shape[:2]
+        ch, cw = (h // 8) * 8, (w // 8) * 8
+        if ch >= 8 and cw >= 8 and (ch != h or cw != w):
+            img = img[:ch, :cw]
+
+        tensor = torch.from_numpy(np.ascontiguousarray(img)).unsqueeze(0).unsqueeze(0)
+        return tensor.to(device if device is not None else self.device)
 
     def _prepare_for_dinov2(self, img: np.ndarray) -> torch.Tensor:
         """
@@ -89,10 +117,7 @@ class LunarMatcher:
         DINOv2 expects (B, 3, H, W) with ImageNet normalization.
         Image dimensions must be divisible by 14 (patch size).
         """
-        if img.dtype != np.float32:
-            img = img.astype(np.float32)
-        if img.max() > 1.0:
-            img = img / 255.0
+        img = _to_unit_range(img)
 
         # Convert grayscale to 3-channel
         if len(img.shape) == 2:
@@ -188,6 +213,53 @@ class LunarMatcher:
             "similarity_map": sim_heatmap,
         }
 
+    def _extract_robust(self, img: np.ndarray) -> dict:
+        """
+        Run SuperPoint on a numpy image, guarding against an empty detection.
+
+        On the Apple MPS backend, SuperPoint intermittently returns *zero*
+        keypoints for a perfectly ordinary image. It is not reproducible in
+        isolation — the same array extracted on its own yields a full 1024
+        keypoints every time — but appears once many differently-shaped tensors
+        have been allocated on the same queue alongside DINOv2 and LightGlue.
+        The symptom reaches the user as "no matches found" and a rejected
+        registration, indistinguishable from a genuine failure to correspond.
+
+        Recovery escalates: synchronise and clear the MPS cache, retry, then
+        rebuild on CPU. The tensor is reconstructed from the numpy array at
+        each step rather than moved between devices, because a tensor that
+        already read back as empty cannot be trusted as the input to the
+        fallback.
+
+        CPU and CUDA are unaffected; the retry path simply never fires there.
+        """
+        feats = self._extract_on(img, self.device)
+        if feats["keypoints"].shape[1] > 0:
+            return feats
+
+        dev = getattr(self.device, "type", str(self.device))
+        if dev == "mps":
+            torch.mps.synchronize()
+            torch.mps.empty_cache()
+            feats = self._extract_on(img, self.device)
+            if feats["keypoints"].shape[1] > 0:
+                return feats
+
+        if self._cpu_extractor is None:
+            self._cpu_extractor = SuperPoint(
+                max_num_keypoints=self.max_keypoints).eval().to("cpu")
+        print("  ⚠ Empty keypoint detection on "
+              f"{dev} — recovered via CPU extractor.")
+        cpu_feats = self._extract_on(img, "cpu", extractor=self._cpu_extractor)
+        return {k: (v.to(self.device) if torch.is_tensor(v) else v)
+                for k, v in cpu_feats.items()}
+
+    def _extract_on(self, img: np.ndarray, device, extractor=None) -> dict:
+        """Build a fresh tensor from `img` on `device` and extract."""
+        tensor = self._prepare_image(img, device=device)
+        with torch.no_grad():
+            return (extractor or self.extractor).extract(tensor)
+
     def extract_features(self, img: np.ndarray) -> dict:
         """
         Extract SuperPoint features from an image.
@@ -198,12 +270,7 @@ class LunarMatcher:
         Returns:
             dict with 'keypoints', 'descriptors', 'scores' tensors
         """
-        tensor = self._prepare_image(img)
-
-        with torch.no_grad():
-            features = self.extractor.extract(tensor)
-
-        return features
+        return self._extract_robust(img)
 
     def match(self, source: np.ndarray, reference: np.ndarray) -> dict:
         """
@@ -229,14 +296,22 @@ class LunarMatcher:
         dinov2_result = self.compute_dinov2_similarity(source, reference)
 
         # ── Step 2: SuperPoint Feature Detection + LightGlue Matching ─
-        src_tensor = self._prepare_image(source)
-        ref_tensor = self._prepare_image(reference)
+        feats0 = self._extract_robust(source)
+        feats1 = self._extract_robust(reference)
+
+        if feats0["keypoints"].shape[1] == 0 or feats1["keypoints"].shape[1] == 0:
+            return {
+                "source_keypoints": np.zeros((0, 2)), "reference_keypoints": np.zeros((0, 2)),
+                "confidence": np.zeros(0), "num_matches": 0,
+                "source_all_keypoints": feats0["keypoints"][0].cpu().numpy(),
+                "reference_all_keypoints": feats1["keypoints"][0].cpu().numpy(),
+                "source_total_keypoints": int(feats0["keypoints"].shape[1]),
+                "reference_total_keypoints": int(feats1["keypoints"].shape[1]),
+                "dinov2_similarity": dinov2_result["similarity_score"],
+                "dinov2_similarity_map": dinov2_result["similarity_map"],
+            }
 
         with torch.no_grad():
-            feats0 = self.extractor.extract(src_tensor)
-            feats1 = self.extractor.extract(ref_tensor)
-
-            # Match
             matches_result = self.matcher({"image0": feats0, "image1": feats1})
 
         # Extract matched keypoints

@@ -7,6 +7,7 @@ Nothing here is gated on particular hardware. Every item is a capability, and
 each names the specific limitation it removes and how to tell whether it
 worked.
 
+- [0. Model upgrade path](#0-model-upgrade-path)
 - [1. Where the system actually loses accuracy](#1-where-the-system-actually-loses-accuracy)
 - [2. Near term](#2-near-term)
 - [3. Medium term](#3-medium-term)
@@ -14,6 +15,142 @@ worked.
 - [5. Operational hardening](#5-operational-hardening)
 - [6. Research directions](#6-research-directions)
 - [7. Explicitly not planned](#7-explicitly-not-planned)
+
+---
+
+## 0. Model upgrade path
+
+The current models are the *prototype* profile, chosen to run on modest
+hardware. The architecture was built so they can be replaced without touching
+the surrounding logic: scale handling, geometric verification, acceptance
+gates, uncertainty and reporting all sit outside the matcher.
+
+### The interface a model must satisfy
+
+Anything implementing this contract can be dropped in — see
+`src/matcher.py::LunarMatcher.match`:
+
+```python
+match(source: np.ndarray, reference: np.ndarray) -> {
+    "source_keypoints":    np.ndarray,   # (N, 2) in source pixel coordinates
+    "reference_keypoints": np.ndarray,   # (N, 2) in reference pixel coordinates
+    "confidence":          np.ndarray,   # (N,) per-match score
+    "num_matches":         int,
+    # optional, used for diagnostics only
+    "dinov2_similarity":     float,
+    "dinov2_similarity_map": np.ndarray,
+}
+```
+
+Everything downstream — `ScalePyramidMatcher`, `geometric_verify`,
+`evaluation` — consumes only this. A new matcher is a new class, not a
+refactor.
+
+### Priority 1 — Dense matching (largest single gain)
+
+Sparse detectors only propose matches where they find corners, which is why
+low-texture mare terrain yields few, clustered tie-points. Detector-free dense
+matchers correspond across a regular grid and produce matches in textureless
+regions where SuperPoint finds nothing.
+
+| Model | Why it fits this problem | Trade-off |
+|---|---|---|
+| **RoMa** | Currently the most robust dense matcher available, and it is built *on a frozen DINOv2 backbone* — the same features already loaded here. Strongest option for extreme illumination and viewpoint change. | Heaviest; needs real GPU memory |
+| **MASt3R** | Matches *and* reconstructs 3D. Removes the planar-homography assumption at its root, and gives terrain structure as a by-product. | Heaviest; different output contract (3D points, not just 2D matches) |
+| **EfficientLoFTR** | Roughly the accuracy of LoFTR at a fraction of the cost. Best accuracy-per-compute of the dense family. | Less robust than RoMa at extremes |
+| **LoFTR** | The well-understood baseline; abundant reference implementations. | Superseded on both speed and accuracy |
+| **DKM** | RoMa's predecessor, still strong. | Use RoMa instead unless memory-bound |
+
+Recommendation: **RoMa** as the accuracy target, **EfficientLoFTR** as the
+practical default once resources allow. Keep SuperPoint + LightGlue as the
+lightweight fallback — a dense matcher is wasteful on an easy 1:1 pair.
+
+### Priority 2 — Better sparse detector (cheap, incremental)
+
+If staying sparse, SuperPoint is the weakest link and the easiest to replace.
+
+| Model | Why |
+|---|---|
+| **ALIKED** | Deformable sampling; more accurate and better-distributed keypoints than SuperPoint at similar cost |
+| **DeDoDe** | Detector and descriptor trained separately, each better than the joint SuperPoint formulation |
+| **XFeat** | Extremely lightweight — the right choice for onboard or near-real-time operation |
+
+LightGlue already accepts alternative feature types, so this is close to a
+configuration change. **Keep LightGlue** — it remains an excellent matcher.
+
+### Priority 3 — Stronger semantic backbone
+
+DINOv2 provides the cross-modal understanding that makes illumination
+invariance work. Scaling it is a one-line change in `src/config.py`:
+
+| Variant | Embedding dim | Note |
+|---|---|---|
+| `dinov2_vits14` (current) | 384 | Prototype profile |
+| `dinov2_vitb14` | 768 | Already wired as the `"full"` profile |
+| `dinov2_vitl14` / `dinov2_vitg14` | 1024 / 1536 | Best dense features in the family |
+| **DINOv3** | — | Successor with improved dense correspondence; the natural target |
+| **CroCo v2** | — | Pretrained by cross-view completion, i.e. trained *for* matching and stereo rather than adapted to it |
+
+Note that adopting RoMa brings a stronger backbone implicitly, since it is
+DINOv2-based — these two upgrades overlap.
+
+### Priority 4 — Terrain and 3D
+
+The planar-homography assumption is a real accuracy ceiling over crater walls
+and central peaks ([§3.2](#32-terrain-aware-transforms)).
+
+| Model | Role |
+|---|---|
+| **MASt3R / DUSt3R** | Pairwise 3D reconstruction — matching and terrain in one model |
+| **Depth Anything V2** | Relative monocular depth; enough to detect and down-weight high-relief regions |
+| **UniDepth** | Metric monocular depth where absolute scale is needed |
+
+Existing LOLA and merged LOLA/Kaguya DEMs ([DATA.md](DATA.md)) are already
+reachable through the same source as the imagery, so DEM-driven
+orthorectification does not depend on a new model at all — only on plumbing.
+
+### Priority 5 — Segmentation for feature-level matching
+
+| Model | Role |
+|---|---|
+| **SAM 2** | Segment craters, boulders and rilles as objects |
+| **Grounding DINO + SAM** | Text-promptable segmentation ("crater", "boulder") without training data |
+
+Matching "this crater to that crater" is more robust than matching corner
+patches, and produces correspondences a geologist can audit. The `sam_enabled`
+flag already exists in the model profile as the hook.
+
+### Priority 6 — Better uncertainty
+
+MC Dropout is the crude option: it perturbs descriptors and measures spread.
+Stronger alternatives:
+
+- **Native matcher confidence.** LoFTR, RoMa and MASt3R emit calibrated
+  per-match confidence directly — better grounded than post-hoc perturbation,
+  and free.
+- **Deep ensembles** — the reliable baseline for uncertainty, at N× inference.
+- **Evidential deep learning** — single-pass uncertainty, no ensemble cost.
+
+### What not to change
+
+**LO-RANSAC stays.** Learned estimators (CLNet, NG-RANSAC) have not shown a
+margin over `USAC_ACCURATE` that justifies losing the ability to explain why a
+transform was accepted — and the acceptance gates depend on that
+interpretability. Measurements in
+[BENCHMARKS.md §6](BENCHMARKS.md#6-estimator-selection).
+
+### Sequencing
+
+1. Swap DINOv2 to a larger variant — one line, immediate gain.
+2. Add EfficientLoFTR behind the same interface; select per pair by which
+   yields better-distributed correspondences.
+3. Adopt RoMa as the accuracy target once resources allow.
+4. Bring in MASt3R when moving to terrain-aware transforms — it addresses
+   matching and 3D together.
+
+Each step is additive. `benchmark.py` measures the effect of every one against
+the same ground truth, so a regression is visible immediately rather than
+inferred.
 
 ---
 

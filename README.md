@@ -63,6 +63,33 @@ exists to solve, and the system is measuring it.
 
 ---
 
+## Bridging the sensor scale gap
+
+The central difficulty in the Chandrayaan-2 brief is that the three payloads
+differ in ground resolution by orders of magnitude — OHRC 0.25 m, TMC-2 5 m,
+IIRS 80 m, which is 20×, 16×, and 320× end to end.
+
+Two images can only be matched where they share spatial frequencies. A 0.5 m
+feature exists in an OHRC frame and is *absent* from an IIRS pixel averaging
+80 m of ground. LunarLens therefore recovers the scale ratio (from sensor
+metadata, or by search), resamples to a common ground scale, then refines with
+pre-warped passes so the matcher never faces more than a ~1:1 content gap.
+
+Scale isolated as the only variable, against exact ground truth:
+
+| Scale ratio | Naive coarse-to-fine | **Scale bridging** |
+|---|---|---|
+| 2× | 0.225 px | **0.063 px** |
+| 4× | 0.453 px | **0.089 px** |
+| 8× | 0.884 px | **0.250 px** |
+| 12× | 0.616 px | **0.199 px** |
+
+Sub-pixel throughout. The ceiling is set by source pixel count
+(`≈ min(dimension) / 160`), not by the algorithm — so a full OHRC strip at
+~12,000 px reaches roughly 75×, putting OHRC → TMC-2 comfortably in range,
+while a small crop does not. OHRC → IIRS directly is unreachable at any
+realistic frame size and is registered *through* TMC-2 instead.
+
 ## How it works
 
 ```
@@ -80,11 +107,14 @@ reference (fixed)┘           semantic   keypoints     matching     + geometric
 | **LO-RANSAC** (`USAC_ACCURATE`) | Geometric verification and outlier rejection | Apache-2.0 (OpenCV) |
 | **MC Dropout** | Per-tie-point confidence from stochastic passes | — |
 
-Optional 3-stage coarse-to-fine matching (256 → 512 → 1024 px) bridges large
-scale gaps by pre-warping the source with each stage's estimate.
-
 All models are open-source and run locally. No cloud APIs, no keys; fully
 offline after first setup.
+
+These are the *prototype* profile. The architecture keeps scale handling,
+geometric verification, acceptance gates and reporting outside the matcher, so
+a stronger model (RoMa, MASt3R, EfficientLoFTR, a larger DINOv2) is a new class
+behind the same interface rather than a rewrite — see the
+[model upgrade path](docs/ROADMAP.md#0-model-upgrade-path).
 
 Full technical detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -204,7 +234,8 @@ src/
   pipeline.py               Six-stage orchestrator
   matcher.py                DINOv2 + SuperPoint + LightGlue
   geometric_verify.py       LO-RANSAC, degeneracy rejection, acceptance gates
-  hierarchical.py           3-stage coarse-to-fine matching
+  scale_pyramid.py          Scale-ratio recovery, common-GSD normalisation, refinement
+  hierarchical.py           Original coarse-to-fine (retained)
   uncertainty.py            Monte Carlo Dropout confidence
   preprocessing.py          CLAHE illumination normalisation
   registration.py           Warping, blending, false-colour overlay
