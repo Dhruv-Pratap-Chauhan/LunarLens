@@ -245,13 +245,21 @@ def render_scorecard_and_tabs(results):
     if report.get('inlier_match_count', 0) == 0:
         st.error("⚠️ Registration failed — 0 inlier matches found. The images may not overlap, or the scale/lighting difference is too extreme. Try: (1) Enable Hierarchical Matching, (2) Increase CLAHE to 5.0+, (3) Make sure both images show the same lunar region.")
 
+    rmse_val = report['rmse']
+    if rmse_val < 0.5:
+        rmse_delta, rmse_color = "Sub-pixel ✓ (< 0.5 px)", "normal"
+    elif rmse_val < 1.0:
+        rmse_delta, rmse_color = "Pixel-accurate (< 1.0 px)", "off"
+    else:
+        rmse_delta, rmse_color = f"Above 1 px ({rmse_val:.2f})", "inverse"
+
     cols = st.columns(5 if enable_mc_dropout else 4)
     with cols[0]:
         st.metric(
             label="RMSE Accuracy",
-            value=f"{report['rmse']:.3f} px",
-            delta="< 0.5 px (Sub-pixel)" if report.get("sub_pixel_achieved") else "Acceptable (< 1.0px)",
-            delta_color="normal" if report.get("sub_pixel_achieved") else "inverse"
+            value=f"{rmse_val:.3f} px",
+            delta=rmse_delta,
+            delta_color=rmse_color,
         )
     with cols[1]:
         st.metric(label="Inlier Matches", value=f"{report['inlier_match_count']}", delta=f"Total: {report.get('total_matches', 0)}")
