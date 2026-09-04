@@ -28,8 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src.config import DEVICE, MODEL_SIZE, get_model_config
 from src.data_loader import load_image
-from src.generate_sample_data import create_lunar_test_pair
-from src.generate_sensor_suite import generate_sensor_suite
+from src.generate_sample_data import create_lunar_test_pair, load_demo_ground_truth
+from src.generate_sensor_suite import generate_sensor_suite, load_sensor_suite_ground_truth
 from src.pipeline import LunarRegistrationPipeline
 from src.registration import create_blended_overlay, warp_image
 from src.visualize import draw_matches_side_by_side
@@ -162,7 +162,9 @@ def load_pipeline():
 def prepare_datasets():
     suite = generate_sensor_suite()
     demo_src, demo_ref = create_lunar_test_pair()
-    return {**suite, "demo_src": demo_src, "demo_ref": demo_ref}
+    return {**suite, "demo_src": demo_src, "demo_ref": demo_ref,
+            "demo_gt": load_demo_ground_truth(),
+            "suite_gt": load_sensor_suite_ground_truth() or {}}
 
 
 pipeline = load_pipeline()
@@ -221,6 +223,38 @@ FAILURE_HINT = (
 )
 
 
+def ground_truth_error(H_est, H_gt, shape, n=25, margin=0.1):
+    """
+    Compare an estimated source->reference homography with the known one on a
+    grid of source points. Independent of the RANSAC threshold, unlike the
+    inlier RMSE. Returns (rmse_px, max_px).
+    """
+    h, w = shape[:2]
+    xs, ys = np.meshgrid(np.linspace(w * margin, w * (1 - margin), n),
+                         np.linspace(h * margin, h * (1 - margin), n))
+    pts = np.stack([xs.ravel(), ys.ravel(), np.ones(n * n)], axis=1)
+
+    def project(H):
+        a = (H @ pts.T).T
+        return a[:, :2] / a[:, 2:3]
+
+    d = np.linalg.norm(project(H_est) - project(H_gt), axis=1)
+    return float(np.sqrt(np.mean(d ** 2))), float(d.max())
+
+
+def attach_ground_truth(results, gt):
+    """gt = (H_src_to_ref, (h, w)) or None. Adds gt_rmse / gt_max to the report when the shapes line up."""
+    if results is None or not gt or results.get("homography") is None:
+        return results
+    H_gt, shape = gt
+    if tuple(results["source_raw"].shape[:2]) != tuple(shape):
+        return results
+    g_rmse, g_max = ground_truth_error(results["homography"], H_gt, shape)
+    results["report"]["gt_rmse"] = g_rmse
+    results["report"]["gt_max"] = g_max
+    return results
+
+
 def current_settings():
     return {
         "clahe_clip": clahe_clip,
@@ -259,9 +293,9 @@ def run_with_status(src, ref, label, settings, progress_lines=True):
     return results
 
 
-def run_and_store(key, src, ref, label, source_id=None):
+def run_and_store(key, src, ref, label, source_id=None, gt=None):
     settings = current_settings()
-    res = run_with_status(src, ref, label, settings)
+    res = attach_ground_truth(run_with_status(src, ref, label, settings), gt)
     if res is None:
         st.session_state.pop(f"{key}_results", None)
     else:
@@ -422,27 +456,44 @@ def render_results(results, key):
         st.error("⚠️ **Registration failed** — RANSAC found no geometrically consistent match set. "
                  "The images may not overlap, or the scale/illumination gap is too large." + FAILURE_HINT)
     else:
-        st.success(f"✅ **Registered in {report['elapsed_time_sec']:.1f} s** — {n_in} verified tie-points out of "
-                   f"{n_tot} candidates, RMSE **{rmse:.3f} px** ({tier}), "
-                   f"{report.get('distribution_coverage', 0)*100:.0f}% of the 4×4 grid covered.")
+        msg = (f"✅ **Registered in {report['elapsed_time_sec']:.1f} s** — {n_in} verified tie-points out of "
+               f"{n_tot} candidates, inlier RMSE **{rmse:.3f} px** ({tier}), "
+               f"{report.get('distribution_coverage', 0)*100:.0f}% of the 4×4 grid covered.")
+        if "gt_rmse" in report:
+            msg += (f" Against the **known transform**: **{report['gt_rmse']:.3f} px** RMSE, "
+                    f"max {report['gt_max']:.2f} px anywhere in the frame.")
+        st.success(msg)
 
     has_mc = "mean_confidence" in report
-    cols = st.columns(5 if has_mc else 4, gap="medium")
+    has_gt = "gt_rmse" in report
+    cols = st.columns(4 + int(has_mc) + int(has_gt), gap="medium")
     with cols[0]:
-        st.metric("RMSE Accuracy", f"{rmse:.3f} px" if np.isfinite(rmse) else "—", delta=delta, delta_color=delta_color)
+        st.metric("Inlier RMSE", f"{rmse:.3f} px" if np.isfinite(rmse) else "—", delta=delta, delta_color=delta_color)
     with cols[1]:
-        st.metric("Inlier Matches", f"{n_in}", delta=f"of {n_tot} candidates", delta_color="off")
+        st.metric("Inliers", f"{n_in}", delta=f"of {n_tot} candidates", delta_color="off")
     with cols[2]:
         ratio = report.get("inlier_ratio", 0.0)
         st.metric("Inlier Ratio", f"{ratio*100:.1f}%", delta="Consistent" if ratio >= 0.5 else "Low consistency",
                   delta_color="normal" if ratio >= 0.5 else "inverse")
     with cols[3]:
-        st.metric("Processing Latency", f"{report['elapsed_time_sec']:.2f} s", delta=f"{DEVICE}", delta_color="off")
+        st.metric("Latency", f"{report['elapsed_time_sec']:.2f} s", delta=f"{DEVICE}", delta_color="off")
+    col_i = 4
     if has_mc:
-        with cols[4]:
+        with cols[col_i]:
             conf = report.get("mean_confidence", 0.0)
-            st.metric("MC Dropout Confidence", f"{conf:.2f}", delta="Reliable" if conf > 0.7 else "Uncertain",
+            st.metric("MC Confidence", f"{conf:.2f}", delta="Reliable" if conf > 0.7 else "Uncertain",
                       delta_color="normal" if conf > 0.7 else "inverse")
+        col_i += 1
+    if has_gt:
+        with cols[col_i]:
+            g = report["gt_rmse"]
+            st.metric("Ground-Truth Error", f"{g:.3f} px",
+                      delta=f"max {report['gt_max']:.2f} px · {'sub-pixel ✓' if g < 0.5 else 'above 0.5 px'}",
+                      delta_color="normal" if g < 0.5 else "inverse")
+    if has_gt:
+        st.caption("Inlier RMSE measures keypoint scatter and moves with the RANSAC threshold. "
+                   "Ground-truth error compares the estimated transform with the exact warp used to build this pair — "
+                   "it is threshold-independent and is the number that matters for registration accuracy.")
 
     tab_names = ["🔗 Correspondences", "🎚️ Before / After", "🗺️ Overlay", "🧠 AI Insights", "📐 Details"]
     stages = report.get("hierarchical_stages") or []
@@ -550,6 +601,8 @@ def render_results(results, key):
             }
             if has_mc:
                 rows["MC high / low confidence tie-points"] = f"{report.get('high_confidence_count', 0)} / {report.get('low_confidence_count', 0)}"
+            if has_gt:
+                rows["Ground-truth error RMSE / max (px)"] = f"{report['gt_rmse']:.4f} / {report['gt_max']:.4f}"
             st.table({"Metric": list(rows.keys()), "Value": list(rows.values())})
 
             export = {k: v for k, v in report.items() if k != "hierarchical_stages"}
@@ -647,13 +700,16 @@ REAL_QUICK_PAIR = ("data/real/real_isro_ohrc_patch_source.png", "data/real/real_
 if "Quick Demo" in selected_mode:
     if all(os.path.exists(p) for p in REAL_QUICK_PAIR):
         q_src, q_ref = REAL_QUICK_PAIR
+        q_gt = None
         q_label = "Chandrayaan-2 OHRC patch (0.25 m)"
         q_desc = "A real OHRC tile from ISRO PRADAN registered to a rotated, rescaled reference view."
     else:
         q_src, q_ref = DATA["demo_src"], DATA["demo_ref"]
+        q_gt = DATA["demo_gt"]
         q_label = "Synthetic lunar pair"
         q_desc = ("Procedurally generated crater field with a 18.5° rotation, 0.88× scale, 35/−20 px shift, "
-                  "projective tilt and a 45° Sun-azimuth illumination change between the two views.")
+                  "projective tilt and a 45° Sun-azimuth illumination change between the two views. "
+                  "Because the warp is known exactly, the scorecard also reports error against ground truth.")
 
     card("🚀", f"Quick Demo — {q_label}", q_desc + " Press <b>Run</b> to align the moving image onto the fixed reference and score it against ISRO's metrics.")
 
@@ -662,7 +718,7 @@ if "Quick Demo" in selected_mode:
     c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
 
     if st.button("🚀 Run Registration Engine", type="primary", key="run_m1"):
-        run_and_store("m1", q_src, q_ref, q_label)
+        run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
     show_stored("m1")
 
 
@@ -698,8 +754,10 @@ elif "3-Sensor" in selected_mode:
                     st.error(f"⚠️ {name} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
                     out = None
                     break
+                r = attach_ground_truth(r, DATA["suite_gt"].get(k))
                 rep = r["report"]
-                st.write(f"✅ **{name}** — {rep['inlier_match_count']} tie-points, RMSE {rep['rmse']:.3f} px, {rep['elapsed_time_sec']:.1f} s")
+                gt_txt = f", ground-truth error {rep['gt_rmse']:.3f} px" if "gt_rmse" in rep else ""
+                st.write(f"✅ **{name}** — {rep['inlier_match_count']} tie-points, inlier RMSE {rep['rmse']:.3f} px{gt_txt}, {rep['elapsed_time_sec']:.1f} s")
                 out[k] = r
             if out is not None:
                 worst = max(out[k]["report"]["rmse"] for k in out)
@@ -735,14 +793,19 @@ elif "3-Sensor" in selected_mode:
         v1.image(composite, caption="Unified Chandrayaan-2 co-registered product", width="stretch")
         with v2:
             st.subheader("Per-sensor accuracy")
-            st.table({
+            keys = ("ohrc", "tmc2", "iirs")
+            acc = {
                 "Sensor": ["OHRC (0.25 m)", "TMC-2 (5 m)", "IIRS (80 m)"],
-                "RMSE (px)": [f"{res[k]['report']['rmse']:.3f}" for k in ("ohrc", "tmc2", "iirs")],
-                "Inliers": [res[k]["report"]["inlier_match_count"] for k in ("ohrc", "tmc2", "iirs")],
-                "Ratio": [f"{res[k]['report']['inlier_ratio']*100:.0f}%" for k in ("ohrc", "tmc2", "iirs")],
-                "Coverage": [f"{res[k]['report']['distribution_coverage']*100:.0f}%" for k in ("ohrc", "tmc2", "iirs")],
-            })
-            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (ISRO's uniform-distribution criterion).")
+                "Inlier RMSE (px)": [f"{res[k]['report']['rmse']:.3f}" for k in keys],
+                "Inliers": [str(res[k]["report"]["inlier_match_count"]) for k in keys],
+                "Ratio": [f"{res[k]['report']['inlier_ratio']*100:.0f}%" for k in keys],
+                "Coverage": [f"{res[k]['report']['distribution_coverage']*100:.0f}%" for k in keys],
+            }
+            if all("gt_rmse" in res[k]["report"] for k in keys):
+                acc["GT error (px)"] = [f"{res[k]['report']['gt_rmse']:.3f}" for k in keys]
+            st.table(acc)
+            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (ISRO's uniform-distribution criterion). "
+                       "GT error = estimated transform vs the exact warp each simulated product was built with.")
 
         with st.expander("🔎 Inspect a single sensor's full deliverables"):
             pick = st.radio("Sensor", ["OHRC", "TMC-2", "IIRS"], horizontal=True, key="m2_pick", label_visibility="collapsed")
@@ -759,13 +822,14 @@ else:
         {"name": "Tycho — moving vs fixed (real)", "badge": "Real", "src": "data/real/real_tycho_source_moving.png",
          "ref": "data/real/real_tycho_reference_fixed.png", "desc": "Lunar Orbiter Tycho crater with a known geometric offset."},
         {"name": "Synthetic crater field — Sun-angle + viewpoint change", "badge": "Synthetic", "src": DATA["demo_src"],
-         "ref": DATA["demo_ref"], "desc": "18.5° rotation, 0.88× scale, projective tilt, 45° illumination shift."},
+         "ref": DATA["demo_ref"], "desc": "18.5° rotation, 0.88× scale, projective tilt, 45° illumination shift. Known warp → ground-truth error.",
+         "gt": DATA["demo_gt"]},
         {"name": "OHRC (0.25 m) → basemap", "badge": "Synthetic", "src": DATA["ohrc"], "ref": DATA["basemap"],
-         "desc": "Boulder-rich high-res tile onto the coarse reference."},
+         "desc": "Boulder-rich high-res tile onto the coarse reference.", "gt": DATA["suite_gt"].get("ohrc")},
         {"name": "TMC-2 (5 m) → basemap", "badge": "Synthetic", "src": DATA["tmc2"], "ref": DATA["basemap"],
-         "desc": "Stereo RGB terrain product — a colour-to-grey cross-modal pair."},
+         "desc": "Stereo RGB terrain product — a colour-to-grey cross-modal pair.", "gt": DATA["suite_gt"].get("tmc2")},
         {"name": "IIRS (80 m) → basemap", "badge": "Synthetic", "src": DATA["iirs"], "ref": DATA["basemap"],
-         "desc": "Hyperspectral false-colour mineral map — the hardest modality gap."},
+         "desc": "Hyperspectral false-colour mineral map — the hardest modality gap.", "gt": DATA["suite_gt"].get("iirs")},
     ]
     EXAMPLE_PAIRS = [p for p in EXAMPLE_PAIRS if os.path.exists(p["src"]) and os.path.exists(p["ref"])]
 
@@ -791,7 +855,7 @@ else:
     u_ref = u2.file_uploader("Fixed reference image", type=["png", "jpg", "jpeg", "tif", "tiff"], key="u_ref")
 
     src_img = ref_img = None
-    active_label = source_id = None
+    active_label = source_id = source_gt = None
 
     if u_src and u_ref:
         try:
@@ -824,6 +888,7 @@ else:
             src_img, ref_img = load_image(pair["src"]), load_image(pair["ref"])
             active_label = pair["name"]
             source_id = ("example", pair["name"])
+            source_gt = pair.get("gt")
         else:
             st.session_state.pop("m3_pair", None)
 
@@ -832,7 +897,7 @@ else:
         p1.image(src_img, caption=f"Source — {active_label}", width="stretch")
         p2.image(ref_img, caption="Reference", width="stretch")
         if st.button("🚀 Register These Images", type="primary", key="run_m3"):
-            run_and_store("m3", src_img, ref_img, active_label, source_id=source_id)
+            run_and_store("m3", src_img, ref_img, active_label, source_id=source_id, gt=source_gt)
         show_stored("m3", source_id=source_id)
     else:
         st.markdown("<p class='ll-note'>Drop two images above, or open the bundled-pairs panel.</p>", unsafe_allow_html=True)

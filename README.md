@@ -49,7 +49,7 @@ Physics-grounded, sub-pixel accurate image registration pipeline that aligns Cha
 │          │ Up to 1024 keypoints, dense correspondences   │
 ├──────────┼──────────────────────────────────────────────┤
 │ Stage 4  │ RANSAC Geometric Verification                 │
-│          │ USAC_MAGSAC homography, 4×4 grid uniformity   │
+│          │ USAC_ACCURATE (LO-RANSAC), 4×4 grid coverage   │
 │          │ Parameterized threshold (sidebar slider)       │
 ├──────────┼──────────────────────────────────────────────┤
 │ Stage 5  │ Monte Carlo Dropout Uncertainty               │
@@ -78,6 +78,7 @@ Physics-grounded, sub-pixel accurate image registration pipeline that aligns Cha
 | **Spatial Distribution** | 4×4 grid uniformity coverage | > 75% cells occupied |
 | **DINOv2 Similarity** | Cross-modal semantic similarity score | > 0.5 |
 | **MC Confidence** | Mean uncertainty-calibrated confidence | > 0.7 |
+| **Ground-Truth Error** | Estimated transform vs the exact warp a synthetic pair was built with — threshold-independent, unlike inlier RMSE | < 0.5 px |
 
 ---
 
@@ -88,7 +89,7 @@ Physics-grounded, sub-pixel accurate image registration pipeline that aligns Cha
 | **DINOv2 ViT-S/14** | Cross-modal semantic feature extraction (understands crater shapes regardless of lighting) | Apache 2.0 | 85 MB |
 | **SuperPoint** | Keypoint detection (finds corners, edges, crater rims) | MIT | ~5 MB |
 | **LightGlue** | Feature matching (finds correspondences between keypoint pairs) | Apache 2.0 | ~10 MB |
-| **RANSAC (USAC_MAGSAC)** | Geometric verification + outlier filtering | OpenCV (BSD) | Built-in |
+| **LO-RANSAC (USAC_ACCURATE)** | Geometric verification + outlier filtering — 2× lower ground-truth error than plain RANSAC in our A/B | OpenCV (Apache 2.0) | Built-in |
 
 > All models are 100% open-source with permissive licenses. No API keys, no cloud dependencies.
 
@@ -96,14 +97,17 @@ Physics-grounded, sub-pixel accurate image registration pipeline that aligns Cha
 
 ## 🖥️ Streamlit Dashboard (3 Modes)
 
-### Mode 1: Quick Demo (OHRC → Basemap)
-One-click registration of a real Chandrayaan-2 OHRC image to a lunar basemap. Shows all metrics and visualizations automatically.
+### Mode 1: Quick Demo
+One-click registration of a bundled pair. Uses a real Chandrayaan-2 OHRC patch if one is present in `data/real/`; otherwise a procedurally generated lunar pair with a *known* transform (18.5° rotation, 0.88× scale, projective tilt, 45° Sun-azimuth shift), which also unlocks the ground-truth error metric.
 
 ### Mode 2: 3-Sensor Multi-Layer Fusion
-Co-registers all 3 Chandrayaan-2 instruments (OHRC + TMC-2 + IIRS) to a common reference grid. Enables multi-sensor science overlays with an interactive layer toggle.
+Co-registers simulated OHRC + TMC-2 + IIRS products to a common reference grid with per-sensor accuracy (including ground-truth error), a layer-toggle fusion view, and a per-sensor drill-down into the full scorecard.
 
-### Mode 3: Upload Your Own Data
-Upload any source (moving) and reference (fixed) image pair. The pipeline registers them and outputs full metrics — useful for live judging demos.
+### Mode 3: Register Any Pair
+Upload any source (moving) and reference (fixed) image pair — inputs are validated (size floor/ceiling, RGBA/16-bit normalisation, decompression-bomb cap) and every failure becomes a readable message, never a traceback. A bundled-pairs gallery gives judges a one-click run when they have no imagery to hand.
+
+### Every result page
+Live 6-stage progress, honest pass/fail banner, metric tiles, and tabs for correspondences, a draggable before/after slider, blend/false-colour overlay, **AI Insights** (DINOv2 similarity heatmap, MC-Dropout confidence histogram, 4×4 tie-point grid), full details with a JSON report download, and the coarse-to-fine progression when hierarchical mode is on. Results persist across widget interactions.
 
 ### Sidebar Controls (All Wired to Backend)
 - **CLAHE Threshold** (1.0–6.0): Controls shadow flattening intensity
@@ -139,7 +143,17 @@ streamlit run app.py
 # From your local machine:
 ./deploy.sh
 ```
-The `deploy.sh` script safely syncs code to the VPS (excluding `venv/` to prevent Mac→Linux binary conflicts) and restarts the systemd service.
+The `deploy.sh` script syncs code to the VPS (excluding `venv/` to prevent Mac→Linux binary conflicts), installs the pinned dependencies, warms the model cache so the first visitor doesn't wait for DINOv2 to download, and restarts the systemd service.
+
+---
+
+## 🔒 Security & robustness notes
+
+- Streamlit XSRF protection and CORS are **on**; uploads are capped at 50 MB (`.streamlit/config.toml`).
+- `torch.hub` loads DINOv2 from a **pinned commit** with `skip_validation` — no arbitrary upstream code, no GitHub API call at start-up. LightGlue is pinned to a commit in `requirements.txt`.
+- Uploads pass through a decompression-bomb cap (60 MP) and dtype/alpha normalisation before touching the pipeline.
+- No external requests at runtime — logos and models are local; the app runs fully offline once cached.
+- Every pipeline call is wrapped so failures surface as guidance, and results live in session state so nothing vanishes mid-demo.
 
 ---
 
@@ -170,8 +184,8 @@ LunarLens/
 │   └── process_real_ohrc.py        # Crop/extract patches from real OHRC strips
 │
 ├── data/
-│   ├── sample/                     # Synthetic sensor data (auto-generated)
-│   └── real/                       # Real ISRO PRADAN data (OHRC patches)
+│   ├── sample/                     # Synthetic sensor suite + demo pair (auto-generated, with ground-truth warps)
+│   └── real/                       # Not tracked — drop real PRADAN patches here and Mode 1 / the gallery pick them up
 │
 └── output/                         # Generated visualizations and dashboards
 ```

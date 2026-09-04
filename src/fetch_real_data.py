@@ -10,7 +10,9 @@ import requests
 import cv2
 import numpy as np
 
-DATA_REAL_DIR = "/Users/dhruv/sih/data/real"
+# Resolve relative to the repo so this works on any machine (VPS, teammates).
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_REAL_DIR = os.environ.get("LUNARLENS_REAL_DIR", os.path.join(_PROJECT_ROOT, "data", "real"))
 os.makedirs(DATA_REAL_DIR, exist_ok=True)
 
 # High-resolution public lunar image URLs from NASA / ASU Lunar Archives

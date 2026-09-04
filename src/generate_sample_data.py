@@ -94,14 +94,29 @@ def create_lunar_test_pair(
     # Apply warp to create moving source
     src_img = cv2.warpPerspective(moving_base, H_true, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
-    # Save to disk
+    # Save to disk, plus the exact warp so the UI can report error vs ground truth.
+    # cv2.warpPerspective semantics: H_true maps reference coords -> source coords.
     cv2.imwrite(ref_path, ref_img)
     cv2.imwrite(src_path, src_img)
+    np.savez(os.path.join(save_dir, "lunar_demo_ground_truth.npz"),
+             H_true=H_true, shape=np.array([h, w]))
 
     print(f"  ✓ Generated Reference: {ref_path}")
     print(f"  ✓ Generated Source (Rotated {rotation_deg}°, Scale {scale_factor}, Sun Shift {sun_azimuth_shift}°): {src_path}")
 
     return src_path, ref_path
+
+
+def load_demo_ground_truth(save_dir: str = SAMPLE_DIR):
+    """
+    Ground truth for the generated demo pair, in the pipeline's convention
+    (source -> reference). Returns (H_src_to_ref, (h, w)) or None.
+    """
+    path = os.path.join(save_dir, "lunar_demo_ground_truth.npz")
+    if not os.path.exists(path):
+        return None
+    d = np.load(path)
+    return np.linalg.inv(d["H_true"]), tuple(int(x) for x in d["shape"])
 
 
 if __name__ == "__main__":

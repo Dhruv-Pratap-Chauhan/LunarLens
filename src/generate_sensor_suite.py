@@ -93,6 +93,11 @@ def generate_sensor_suite(base_size=800, seed=42):
     H_iirs[:2] = M_iirs
     iirs_warped = cv2.warpPerspective(mineral_map, H_iirs, (base_size, base_size))
 
+    # Ground truth: each H_* maps basemap coords -> sensor coords (warpPerspective
+    # semantics). The pipeline estimates sensor -> basemap, i.e. the inverse.
+    np.savez(os.path.join(SAMPLE_DIR, "sensor_suite_ground_truth.npz"),
+             ohrc=H_ohrc, tmc2=H_tmc, iirs=H_iirs, shape=np.array([base_size, base_size]))
+
     # Save all datasets
     paths = {
         "basemap": os.path.join(SAMPLE_DIR, "lunar_reference_basemap.png"),
@@ -107,3 +112,16 @@ def generate_sensor_suite(base_size=800, seed=42):
     cv2.imwrite(paths["iirs"], iirs_warped)
 
     return paths
+
+
+def load_sensor_suite_ground_truth(sample_dir=SAMPLE_DIR):
+    """
+    Ground truth per sensor in the pipeline's convention (sensor -> basemap).
+    Returns {"ohrc": (H, (h, w)), "tmc2": ..., "iirs": ...} or None.
+    """
+    path = os.path.join(sample_dir, "sensor_suite_ground_truth.npz")
+    if not os.path.exists(path):
+        return None
+    d = np.load(path)
+    shape = tuple(int(x) for x in d["shape"])
+    return {k: (np.linalg.inv(d[k]), shape) for k in ("ohrc", "tmc2", "iirs")}
