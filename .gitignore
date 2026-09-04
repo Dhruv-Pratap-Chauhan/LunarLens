@@ -18,3 +18,6 @@ Thumbs.db
 
 # Output directory (optional - generated during runs)
 output/*.png
+
+# Local Claude Code tooling (launch.json for preview, etc.)
+.claude/
