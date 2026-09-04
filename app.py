@@ -121,7 +121,9 @@ st.markdown("""
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
   div[data-testid="stMetricLabel"] p { color: #9FB3D9 !important; font-size: 0.74rem !important; text-transform: uppercase; letter-spacing: 0.09em; font-weight: 600; }
-  div[data-testid="stMetricValue"] { color: #FFFFFF; font-weight: 700; }
+  div[data-testid="stMetricValue"] { color: #FFFFFF; font-weight: 700; font-size: 1.55rem !important; letter-spacing: -0.01em; }
+  div[data-testid="stMetricValue"] > div { overflow: visible; }
+  div[data-testid="stMetricDelta"] { font-size: 0.78rem; white-space: normal; line-height: 1.25; }
 
   /* ── Tabs ───────────────────────────────────────────────────────── */
   div[data-testid="stTabs"] button[role="tab"] { font-weight: 600; color: #9FB3D9; padding: 10px 14px; }
