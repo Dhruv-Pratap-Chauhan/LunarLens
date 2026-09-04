@@ -69,6 +69,71 @@ def load_pipeline():
 
 pipeline = load_pipeline()
 
+
+# ── INPUT VALIDATION & SAFE PIPELINE WRAPPERS ───────────────────────────
+MAX_UPLOAD_DIM = 2048
+MIN_UPLOAD_DIM = 200
+
+
+def prep_upload(pil_or_np, label="image"):
+    """
+    Validate and normalize a judge-uploaded image so it survives the
+    pipeline. Returns (numpy_uint8_array, warnings_list) or raises
+    ValueError with a message safe to show the user.
+    """
+    img = np.array(pil_or_np) if not isinstance(pil_or_np, np.ndarray) else pil_or_np
+    warnings = []
+
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
+    elif img.ndim == 3 and img.shape[2] == 1:
+        img = img[..., 0]
+
+    if img.dtype == np.uint16:
+        img = (img / 256).astype(np.uint8)
+    elif img.dtype != np.uint8:
+        img = np.clip(img, 0, 255).astype(np.uint8)
+
+    h, w = img.shape[:2]
+    if min(h, w) < MIN_UPLOAD_DIM:
+        raise ValueError(
+            f"{label} is too small ({w}×{h}). Please upload at least "
+            f"{MIN_UPLOAD_DIM}px on the shortest side."
+        )
+
+    if max(h, w) > MAX_UPLOAD_DIM:
+        scale = MAX_UPLOAD_DIM / max(h, w)
+        new_w, new_h = int(round(w * scale)), int(round(h * scale))
+        img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        warnings.append(
+            f"{label} auto-resized from {w}×{h} to {new_w}×{new_h} "
+            f"for faster processing."
+        )
+
+    if float(img.mean()) < 15.0:
+        warnings.append(
+            f"{label} is very dark (mean brightness < 15/255) — "
+            f"feature matching may struggle."
+        )
+
+    return img, warnings
+
+
+PIPELINE_FAILURE_HINT = (
+    "\n\nTry: (1) Enable **Hierarchical Matching** in the sidebar, "
+    "(2) Raise **CLAHE** to 5.0+, "
+    "(3) Verify both images cover the same lunar region."
+)
+
+
+def safe_run_pipeline(src, ref, **kwargs):
+    """Wrap pipeline.run so any failure surfaces as an st.error, not a traceback."""
+    try:
+        return pipeline.run(src, ref, save_visuals=False, **kwargs)
+    except Exception as e:
+        st.error(f"⚠️ Registration pipeline failed: `{type(e).__name__}: {e}`" + PIPELINE_FAILURE_HINT)
+        return None
+
 # Ensure sensor datasets are generated
 paths = generate_sensor_suite()
 
@@ -207,14 +272,15 @@ if "Quick Demo" in selected_mode:
 
     if st.button("🚀 Run Registration Engine", type="primary"):
         with st.spinner("Executing Multi-Modal Registration Pipeline (DINOv2 Semantic Extraction + LightGlue Dense Matching + RANSAC Verification)..."):
-            results = pipeline.run(
-                src_path, ref_path, save_visuals=False,
+            results = safe_run_pipeline(
+                src_path, ref_path,
                 clahe_clip=clahe_clip,
                 ransac_thresh=ransac_thresh,
                 enable_mc_dropout=enable_mc_dropout,
                 enable_hierarchical=enable_hierarchical
             )
-        render_scorecard_and_tabs(results)
+        if results is not None:
+            render_scorecard_and_tabs(results)
 
 
 # ── MODE 2: 3-SENSOR FUSION ─────────────────────────────────────────────
@@ -242,25 +308,24 @@ elif "3-Sensor" in selected_mode:
         with st.spinner("Co-registering OHRC, TMC-2, and IIRS into common coordinate system..."):
             ref_img = load_image(paths["basemap"])
 
-            res_ohrc = pipeline.run(load_image(paths["ohrc"]), ref_img, save_visuals=False,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh, 
+            res_ohrc = safe_run_pipeline(load_image(paths["ohrc"]), ref_img,
+                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
                                    enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
-            res_tmc = pipeline.run(load_image(paths["tmc2"]), ref_img, save_visuals=False,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh, 
+            res_tmc = safe_run_pipeline(load_image(paths["tmc2"]), ref_img,
+                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
                                    enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
-            res_iirs = pipeline.run(load_image(paths["iirs"]), ref_img, save_visuals=False,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh, 
+            res_iirs = safe_run_pipeline(load_image(paths["iirs"]), ref_img,
+                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
                                    enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
 
-            # Store results in session_state so layer toggles don't lose data
-            st.session_state["mode2_results"] = {
-                "ref_img": ref_img,
-                "res_ohrc": res_ohrc,
-                "res_tmc": res_tmc,
-                "res_iirs": res_iirs,
-            }
-
-        st.success("✅ All 3 sensors co-registered with sub-pixel alignment!")
+            if res_ohrc is not None and res_tmc is not None and res_iirs is not None:
+                st.session_state["mode2_results"] = {
+                    "ref_img": ref_img,
+                    "res_ohrc": res_ohrc,
+                    "res_tmc": res_tmc,
+                    "res_iirs": res_iirs,
+                }
+                st.success("✅ All 3 sensors co-registered with sub-pixel alignment!")
 
     # Render results from session_state (persists across checkbox re-runs)
     if "mode2_results" in st.session_state:
@@ -306,29 +371,112 @@ elif "3-Sensor" in selected_mode:
 
 # ── MODE 3: CUSTOM UPLOAD ───────────────────────────────────────────────
 else:
-    st.subheader("📁 Upload Custom Imagery")
+    EXAMPLE_PAIRS = [
+        {
+            "name": "OHRC → Basemap (Real ISRO Patch)",
+            "src": "data/real/real_isro_ohrc_patch_source.png",
+            "ref": "data/real/real_isro_ohrc_patch_reference.png",
+            "desc": "Real Chandrayaan-2 OHRC 0.25 m patch aligned to a lunar reference.",
+        },
+        {
+            "name": "Tycho Crater — Sun Angle Change",
+            "src": "data/real/real_lunar_tycho_morning.jpg",
+            "ref": "data/real/real_lunar_tycho_noon.jpg",
+            "desc": "Same crater, morning vs noon — classic illumination-invariance test.",
+        },
+        {
+            "name": "Tycho — Moving vs Fixed",
+            "src": "data/real/real_tycho_source_moving.png",
+            "ref": "data/real/real_tycho_reference_fixed.png",
+            "desc": "Preset Tycho source/reference pair with known geometric offset.",
+        },
+        {
+            "name": "Full ISRO Pair 6",
+            "src": "data/real/pair6_full_isro_source.png",
+            "ref": "data/real/pair6_full_isro_reference.png",
+            "desc": "Full-strip ISRO test pair used during pipeline validation.",
+        },
+    ]
+
+    st.subheader("📁 Register Any Image Pair")
+    st.markdown(
+        "Upload your own moving/reference pair, or pick a pre-loaded real "
+        "Chandrayaan-2 / lunar pair to see the pipeline run end-to-end."
+    )
+
+    with st.expander("💡 No images handy? Pick one of these real lunar pairs", expanded=False):
+        n_per_row = 2
+        for i in range(0, len(EXAMPLE_PAIRS), n_per_row):
+            cols = st.columns(n_per_row)
+            for j, pair in enumerate(EXAMPLE_PAIRS[i:i + n_per_row]):
+                with cols[j]:
+                    if os.path.exists(pair["src"]):
+                        st.image(pair["src"], caption=pair["name"], use_container_width=True)
+                    st.caption(pair["desc"])
+                    if st.button(f"Use “{pair['name']}” →", key=f"ex_{i + j}"):
+                        st.session_state["mode3_selected_pair"] = pair
+                        st.session_state.pop("mode3_results", None)
+                        st.rerun()
+
+    st.markdown("### Or upload your own")
     col_u1, col_u2 = st.columns(2)
     with col_u1:
-        u_src = st.file_uploader("Upload Moving Source Image", type=["png", "jpg", "tif", "tiff", "jpeg"])
+        u_src = st.file_uploader("Moving Source Image", type=["png", "jpg", "tif", "tiff", "jpeg"], key="u_src")
     with col_u2:
-        u_ref = st.file_uploader("Upload Fixed Reference Basemap", type=["png", "jpg", "tif", "tiff", "jpeg"])
+        u_ref = st.file_uploader("Fixed Reference Basemap", type=["png", "jpg", "tif", "tiff", "jpeg"], key="u_ref")
+
+    # Priority: uploads > example
+    src_img = ref_img = None
+    active_label = None
 
     if u_src and u_ref:
-        src_img = np.array(Image.open(u_src))
-        ref_img = np.array(Image.open(u_ref))
+        try:
+            raw_src = np.array(Image.open(u_src))
+            raw_ref = np.array(Image.open(u_ref))
+            src_img, src_warnings = prep_upload(raw_src, label="Source")
+            ref_img, ref_warnings = prep_upload(raw_ref, label="Reference")
+            for w in src_warnings + ref_warnings:
+                st.warning(w)
+            active_label = "Uploaded pair"
+            # Aspect ratio sanity check
+            sh, sw = src_img.shape[:2]
+            rh, rw = ref_img.shape[:2]
+            ar_src, ar_ref = sw / sh, rw / rh
+            if max(ar_src, ar_ref) / min(ar_src, ar_ref) > 2.0:
+                st.warning(
+                    f"Source aspect ratio ({ar_src:.2f}) and reference aspect ratio ({ar_ref:.2f}) "
+                    f"differ significantly — matches may cluster or fail."
+                )
+        except ValueError as e:
+            st.error(f"⚠️ {e}")
+        except Exception as e:
+            st.error(f"⚠️ Could not read uploaded images: `{type(e).__name__}: {e}`")
 
+    elif "mode3_selected_pair" in st.session_state:
+        pair = st.session_state["mode3_selected_pair"]
+        st.info(f"📌 Loaded example: **{pair['name']}** — {pair['desc']}")
+        if st.button("↻ Clear selection"):
+            st.session_state.pop("mode3_selected_pair", None)
+            st.session_state.pop("mode3_results", None)
+            st.rerun()
+        src_img = load_image(pair["src"])
+        ref_img = load_image(pair["ref"])
+        active_label = pair["name"]
+
+    if src_img is not None and ref_img is not None:
         c1, c2 = st.columns(2)
         with c1:
-            st.image(src_img, caption="Uploaded Source", use_container_width=True)
+            st.image(src_img, caption=f"Source ({active_label})", use_container_width=True)
         with c2:
-            st.image(ref_img, caption="Uploaded Reference", use_container_width=True)
+            st.image(ref_img, caption=f"Reference ({active_label})", use_container_width=True)
 
-        if st.button("🚀 Register Uploaded Images", type="primary"):
-            with st.spinner("Processing custom data..."):
-                results = pipeline.run(
-                    src_img, ref_img, save_visuals=False,
+        if st.button("🚀 Register These Images", type="primary"):
+            with st.spinner("Processing..."):
+                results = safe_run_pipeline(
+                    src_img, ref_img,
                     clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
                     enable_mc_dropout=enable_mc_dropout,
                     enable_hierarchical=enable_hierarchical
                 )
-            render_scorecard_and_tabs(results)
+            if results is not None:
+                render_scorecard_and_tabs(results)
