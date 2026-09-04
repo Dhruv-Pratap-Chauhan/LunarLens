@@ -62,8 +62,10 @@ st.markdown("""
       radial-gradient(900px 520px at 95% 0%, rgba(0, 120, 110, 0.45) 0%, rgba(0,120,110,0) 55%),
       #050A1F;
   }
-  .block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1400px; }
+  .block-container { padding-top: 0.9rem; padding-bottom: 3rem; max-width: 1400px; }
   [data-testid="stAppDeployButton"], #MainMenu { display: none !important; }
+  header[data-testid="stHeader"] { background: transparent !important; }
+  [data-testid="stDecoration"] { display: none !important; }
 
   /* ── Sidebar ────────────────────────────────────────────────────── */
   section[data-testid="stSidebar"] {
@@ -79,12 +81,18 @@ st.markdown("""
 
   /* ── Hero ───────────────────────────────────────────────────────── */
   .ll-hero {
+    position: relative; overflow: hidden;
     display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
-    padding: 26px 30px 22px 30px; margin-bottom: 18px;
+    padding: 30px 32px 26px 32px; margin-bottom: 18px;
     border-radius: 18px;
     background: linear-gradient(135deg, rgba(13, 27, 74, 0.92) 0%, rgba(8, 16, 62, 0.92) 60%, rgba(5, 40, 48, 0.92) 100%);
-    border: 1px solid rgba(0, 200, 255, 0.22);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(0, 200, 255, 0.28);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  .ll-hero > div { position: relative; z-index: 1; }
+  .ll-hero-moon {
+    position: absolute; right: 200px; top: -48px; width: 270px; opacity: 0.34; pointer-events: none;
+    filter: drop-shadow(0 0 34px rgba(0, 200, 255, 0.35));
   }
   .ll-kicker { font-size: 0.72rem; letter-spacing: 0.18em; text-transform: uppercase; color: #00FFB3; font-weight: 700; margin-bottom: 8px; }
   .ll-title { font-size: 2.6rem; font-weight: 800; color: #FFFFFF; line-height: 1.05; margin: 0 0 8px 0; }
@@ -106,6 +114,8 @@ st.markdown("""
 
   /* ── Sidebar brand ──────────────────────────────────────────────── */
   .ll-brand { padding: 6px 0 2px 0; }
+  .ll-brand-row { display: flex; align-items: center; gap: 12px; }
+  .ll-brand-mark { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 20px rgba(0, 255, 179, 0.35); }
   .ll-brand-name { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; color: #FFFFFF; line-height: 1.1; }
   .ll-brand-name::after { content: ""; display: block; width: 44px; height: 3px; margin-top: 8px; border-radius: 2px; background: linear-gradient(90deg, #00FFB3, #00C8FF); }
   .ll-brand-tag { margin-top: 10px; font-size: 0.88rem; color: #C9D6F0; line-height: 1.35; }
@@ -183,6 +193,40 @@ def prepare_datasets():
 pipeline = load_pipeline()
 DATA = prepare_datasets()
 CFG = get_model_config()
+
+
+@st.cache_resource(show_spinner=False)
+def hero_assets():
+    """Optimised, base64-embedded header artwork — keeps the app free of external requests."""
+    out = {"bg": None, "moon": None}
+    try:
+        bg = Image.open("assets/bg_title.png").convert("RGB")
+        w, h = bg.size
+        y1, y2 = int(h * 0.08), int(h * 0.74)
+        band = bg.crop((0, y1, w, y2))
+        band = band.resize((1400, int(1400 * (y2 - y1) / w)), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        band.save(buf, format="JPEG", quality=74, optimize=True)
+        out["bg"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001 — artwork is optional; never block the app on it
+        pass
+    try:
+        moon = Image.open("assets/moon.png").convert("RGBA").resize((320, 320), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        moon.save(buf, format="PNG", optimize=True)
+        out["moon"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+HERO = hero_assets()
+if HERO["bg"]:
+    st.markdown(
+        f"<style>.ll-hero{{background:linear-gradient(90deg,rgba(5,10,31,.94) 0%,rgba(5,10,31,.74) 48%,"
+        f"rgba(5,10,31,.28) 100%),url('{HERO['bg']}') center/cover no-repeat;}}</style>",
+        unsafe_allow_html=True,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -644,8 +688,9 @@ def render_results(results, key):
 # SIDEBAR
 # ═══════════════════════════════════════════════════════════════════════════
 with st.sidebar:
+    brand_mark = f"<img class='ll-brand-mark' src='{HERO['moon']}' alt=''>" if HERO["moon"] else ""
     st.markdown(
-        "<div class='ll-brand'><div class='ll-brand-name'>LunarLens</div>"
+        f"<div class='ll-brand'><div class='ll-brand-row'>{brand_mark}<div class='ll-brand-name'>LunarLens</div></div>"
         "<div class='ll-brand-tag'>Multi-modal lunar image registration with sub-pixel accuracy across Sun angle, scale and viewpoint.</div>"
         "<div class='ll-brand-sub'>Chandrayaan-2 · OHRC · TMC-2 · IIRS</div></div>",
         unsafe_allow_html=True,
@@ -680,8 +725,10 @@ with st.sidebar:
 # ═══════════════════════════════════════════════════════════════════════════
 # HERO
 # ═══════════════════════════════════════════════════════════════════════════
+hero_moon = f'<img class="ll-hero-moon" src="{HERO["moon"]}" alt="">' if HERO["moon"] else ""
 st.markdown(f"""
 <div class="ll-hero">
+  {hero_moon}
   <div>
     <div class="ll-kicker">Chandrayaan-2 · Multi-modal image registration</div>
     <div class="ll-title"><span>LunarLens</span></div>
