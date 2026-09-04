@@ -2,13 +2,19 @@
 
 echo "🚀 Deploying LunarLens to VPS (15.235.193.186)..."
 
-# ⚠️ CRITICAL: We MUST exclude venv/ so we don't overwrite the Linux Python binaries with Mac binaries!
-rsync -avz \
+# The server MIRRORS this working tree: --delete removes anything on the VPS that
+# is no longer here (stale data, removed assets). Excluded paths are protected
+# from deletion, so venv/ (Linux binaries) and the server's own output/ survive.
+rsync -avz --delete \
     --exclude 'venv' \
     --exclude '.venv' \
     --exclude '__pycache__' \
     --exclude '.git' \
+    --exclude '.claude' \
     --exclude '.DS_Store' \
+    --exclude 'output' \
+    --exclude '*.pptx' \
+    --exclude 'Screenshot*.png' \
     -e ssh ./ ubuntu@15.235.193.186:/home/ubuntu/lunarlens/
 
 echo "📦 Syncing pinned dependencies and warming the model cache on the VPS..."

@@ -1,11 +1,11 @@
 """
 LunarLens — Streamlit dashboard for Chandrayaan-2 multi-modal lunar image
-registration (SIH 2026 · Space Technology · Problem statement by ISRO / SAC).
+registration (OHRC · TMC-2 · IIRS onto a common lunar reference).
 
-Three modes:
-  1. Quick Demo         — one-click registration on a bundled pair
-  2. 3-Sensor Fusion    — OHRC + TMC-2 + IIRS co-registered to one basemap
-  3. Register Any Pair  — judge uploads, or picks a bundled example
+Three workspaces:
+  1. Quick Demo           — one-click registration on a bundled pair
+  2. Multi-Sensor Fusion  — OHRC + TMC-2 + IIRS co-registered to one basemap
+  3. Register Any Pair    — user uploads, or picks a bundled example
 
 Results for every mode live in st.session_state so tab clicks, sliders and
 layer toggles never wipe a finished run. Every pipeline call is wrapped so a
@@ -35,7 +35,7 @@ from src.registration import create_blended_overlay, warp_image
 from src.visualize import draw_matches_side_by_side
 
 # Decompression-bomb guard: refuse to decode absurdly large uploads before
-# they can exhaust RAM. ~60 MP is far above anything a judge will bring.
+# they can exhaust RAM. ~60 MP is far above any realistic input tile.
 Image.MAX_IMAGE_PIXELS = 60_000_000
 
 MAX_UPLOAD_DIM = 2048
@@ -47,7 +47,7 @@ MAX_SLIDER_HEIGHT = 620
 # PAGE SETUP & THEME
 # ═══════════════════════════════════════════════════════════════════════════
 st.set_page_config(
-    page_title="LunarLens — Chandrayaan-2 Registration | SIH 2026",
+    page_title="LunarLens — Chandrayaan-2 Image Registration",
     page_icon="🛰️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -104,13 +104,24 @@ st.markdown("""
   }
   .ll-chip b { color: #00FFB3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-transform: none; }
 
+  /* ── Sidebar brand ──────────────────────────────────────────────── */
+  .ll-brand { padding: 6px 0 2px 0; }
+  .ll-brand-name { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; color: #FFFFFF; line-height: 1.1; }
+  .ll-brand-name::after { content: ""; display: block; width: 44px; height: 3px; margin-top: 8px; border-radius: 2px; background: linear-gradient(90deg, #00FFB3, #00C8FF); }
+  .ll-brand-tag { margin-top: 10px; font-size: 0.88rem; color: #C9D6F0; line-height: 1.35; }
+  .ll-brand-sub { margin-top: 4px; font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: #6F84B0; }
+
   /* ── Mode cards ─────────────────────────────────────────────────── */
   .ll-card {
     display: flex; gap: 16px; align-items: flex-start; padding: 16px 18px; margin: 4px 0 16px 0;
-    border-radius: 14px; background: rgba(13, 27, 74, 0.55); border: 1px solid rgba(255, 107, 0, 0.35);
-    border-left: 4px solid #FF6B00;
+    border-radius: 14px; background: rgba(13, 27, 74, 0.55); border: 1px solid rgba(0, 200, 255, 0.22);
+    border-left: 4px solid #00C8FF;
   }
-  .ll-card-icon { font-size: 1.7rem; line-height: 1; }
+  .ll-card-icon {
+    flex: 0 0 auto; min-width: 40px; height: 40px; display: flex; align-items: center; justify-content: center;
+    border-radius: 10px; background: rgba(0, 200, 255, 0.12); border: 1px solid rgba(0, 200, 255, 0.35);
+    font: 700 0.85rem ui-monospace, SFMono-Regular, Menlo, monospace; color: #00C8FF; letter-spacing: 0.05em;
+  }
   .ll-card-title { font-weight: 700; color: #FFFFFF; font-size: 1.05rem; margin-bottom: 3px; }
   .ll-card-desc { color: #B7C6E6; font-size: 0.93rem; line-height: 1.45; }
 
@@ -155,7 +166,7 @@ st.markdown("""
 # ═══════════════════════════════════════════════════════════════════════════
 # CACHED RESOURCES (run once per server process, not per rerun)
 # ═══════════════════════════════════════════════════════════════════════════
-@st.cache_resource(show_spinner="🛰️ Warming up the registration engine — DINOv2 · SuperPoint · LightGlue (first launch only)…")
+@st.cache_resource(show_spinner="Warming up the registration engine — DINOv2 · SuperPoint · LightGlue (first launch only)…")
 def load_pipeline():
     return LunarRegistrationPipeline()
 
@@ -187,7 +198,7 @@ def card(icon, title, desc):
 
 def prep_upload(pil_or_np, label="image"):
     """
-    Validate and normalize a judge-uploaded image so it survives the pipeline.
+    Validate and normalize an uploaded image so it survives the pipeline.
     Returns (uint8 array, warnings) or raises ValueError with a user-safe message.
     """
     img = np.array(pil_or_np) if not isinstance(pil_or_np, np.ndarray) else pil_or_np
@@ -271,25 +282,25 @@ def run_with_status(src, ref, label, settings, progress_lines=True):
     Run the pipeline inside an st.status box that shows the six stages live.
     Returns the results dict, or None (after showing an error) on failure.
     """
-    with st.status(f"🛰️ Registering **{label}**…", expanded=True) as status:
+    with st.status(f"Registering **{label}**…", expanded=True) as status:
         def on_progress(i, n, msg):
-            status.update(label=f"🛰️ Step {i}/{n} — {msg}")
+            status.update(label=f"Step {i}/{n} — {msg}")
             if progress_lines:
-                st.write(f"▶ **{i}/{n}** {msg}")
+                st.write(f"**{i}/{n}** {msg}")
 
         try:
             results = pipeline.run(src, ref, save_visuals=False, progress_callback=on_progress, **settings)
         except Exception as e:  # noqa: BLE001 — anything from torch/cv2 must become a UI message
-            status.update(label="❌ Registration failed", state="error", expanded=True)
-            st.error(f"⚠️ Pipeline error: `{type(e).__name__}: {e}`." + FAILURE_HINT)
+            status.update(label="Registration failed", state="error", expanded=True)
+            st.error(f"Pipeline error: `{type(e).__name__}: {e}`." + FAILURE_HINT)
             return None
 
         rep = results["report"]
         if results["homography"] is None or rep.get("inlier_match_count", 0) == 0:
-            status.update(label="⚠️ No geometrically consistent matches found", state="error", expanded=False)
+            status.update(label="No geometrically consistent matches found", state="error", expanded=False)
         else:
             status.update(
-                label=f"✅ Registered in {rep['elapsed_time_sec']:.1f} s — {rep['inlier_match_count']} tie-points, RMSE {rep['rmse']:.3f} px",
+                label=f"Registered in {rep['elapsed_time_sec']:.1f} s — {rep['inlier_match_count']} tie-points, inlier RMSE {rep['rmse']:.3f} px",
                 state="complete", expanded=False,
             )
     return results
@@ -312,7 +323,7 @@ def show_stored(key, source_id=None):
         st.session_state.pop(f"{key}_results", None)  # a different image pair is loaded now
         return
     if entry["settings"] != current_settings():
-        st.info("⚙️ Sidebar settings changed since this run — press **Run** again to apply them.")
+        st.info("Sidebar settings changed since this run — run again to apply them.")
     render_results(entry["results"], key)
 
 
@@ -452,13 +463,13 @@ def render_results(results, key):
     delta, delta_color, tier = rmse_tier(rmse)
 
     st.markdown("---")
-    st.header("📊 ISRO Evaluation Deliverables")
+    st.header("Evaluation report")
 
     if not ok:
-        st.error("⚠️ **Registration failed** — RANSAC found no geometrically consistent match set. "
+        st.error("**Registration failed** — no geometrically consistent match set was found. "
                  "The images may not overlap, or the scale/illumination gap is too large." + FAILURE_HINT)
     else:
-        msg = (f"✅ **Registered in {report['elapsed_time_sec']:.1f} s** — {n_in} verified tie-points out of "
+        msg = (f"**Registered in {report['elapsed_time_sec']:.1f} s** — {n_in} verified tie-points out of "
                f"{n_tot} candidates, inlier RMSE **{rmse:.3f} px** ({tier}), "
                f"{report.get('distribution_coverage', 0)*100:.0f}% of the 4×4 grid covered.")
         if "gt_rmse" in report:
@@ -497,10 +508,10 @@ def render_results(results, key):
                    "Ground-truth error compares the estimated transform with the exact warp used to build this pair — "
                    "it is threshold-independent and is the number that matters for registration accuracy.")
 
-    tab_names = ["🔗 Correspondences", "🎚️ Before / After", "🗺️ Overlay", "🧠 AI Insights", "📐 Details"]
+    tab_names = ["Correspondences", "Before / After", "Overlay", "Model insights", "Details"]
     stages = report.get("hierarchical_stages") or []
     if stages:
-        tab_names.append("🔍 Coarse-to-Fine")
+        tab_names.append("Coarse-to-fine")
     tabs = st.tabs(tab_names)
 
     # ── Correspondences ─────────────────────────────────────────────
@@ -542,7 +553,7 @@ def render_results(results, key):
 
     # ── AI Insights ─────────────────────────────────────────────────
     with tabs[3]:
-        st.subheader("What the models saw")
+        st.subheader("Model insights")
         sim_map = results["match_result"].get("dinov2_similarity_map")
         a1, a2 = st.columns([3, 2], gap="large")
         with a1:
@@ -553,7 +564,7 @@ def render_results(results, key):
             else:
                 st.info("DINOv2 similarity map not available for this run.")
         with a2:
-            st.markdown("**Why this matters for ISRO's brief**")
+            st.markdown("**Why this matters**")
             st.markdown(
                 "- **Sun-angle invariance** — DINOv2 embeds crater *shape*, not shading, so morning and noon passes still correspond.\n"
                 "- **Scale invariance** — SuperPoint keypoints + optional 256→512→1024 coarse-to-fine bridge OHRC ↔ TMC ↔ IIRS resolutions.\n"
@@ -611,7 +622,7 @@ def render_results(results, key):
             export["homography"] = results["homography"]
             export["hierarchical_stages"] = [{k: v for k, v in s.items()} for s in stages]
             st.download_button(
-                "⬇️ Download evaluation report (JSON)",
+                "Download report (JSON)",
                 data=json.dumps(export, default=_jsonable, indent=2),
                 file_name=f"lunarlens_report_{key}.json", mime="application/json", key=f"dl_{key}",
             )
@@ -633,18 +644,18 @@ def render_results(results, key):
 # SIDEBAR
 # ═══════════════════════════════════════════════════════════════════════════
 with st.sidebar:
-    if os.path.exists("assets/sih_logo_clean.png"):
-        st.image("assets/sih_logo_clean.png", width="stretch")
-    st.markdown("### Mission")
-    st.markdown("**LunarLens** · Team submission for SIH 2026 — Space Technology.<br>"
-                "<span class='ll-note'>Problem statement by ISRO / SAC: multi-modal, Sun-angle & scale-invariant image correspondence for Chandrayaan-2 (OHRC · TMC-2 · IIRS).</span>",
-                unsafe_allow_html=True)
+    st.markdown(
+        "<div class='ll-brand'><div class='ll-brand-name'>LunarLens</div>"
+        "<div class='ll-brand-tag'>Multi-modal lunar image registration with sub-pixel accuracy across Sun angle, scale and viewpoint.</div>"
+        "<div class='ll-brand-sub'>Chandrayaan-2 · OHRC · TMC-2 · IIRS</div></div>",
+        unsafe_allow_html=True,
+    )
     st.markdown("---")
 
-    st.markdown("### Mode")
+    st.markdown("### Workspace")
     selected_mode = st.radio(
-        "Select mode", ["🚀 Quick Demo", "🔬 3-Sensor Fusion", "📁 Register Any Pair"],
-        captions=["One click, bundled pair", "OHRC + TMC-2 + IIRS → one grid", "Upload your own or pick an example"],
+        "Select workspace", ["Quick Demo", "Multi-Sensor Fusion", "Register Any Pair"],
+        captions=["One-click run on a bundled pair", "OHRC + TMC-2 + IIRS onto one grid", "Upload a pair or pick a bundled example"],
         label_visibility="collapsed",
     )
     st.markdown("---")
@@ -672,8 +683,8 @@ with st.sidebar:
 st.markdown(f"""
 <div class="ll-hero">
   <div>
-    <div class="ll-kicker">Smart India Hackathon 2026 · Space Technology · Problem statement by ISRO / SAC</div>
-    <div class="ll-title">🛰️ <span>LunarLens</span></div>
+    <div class="ll-kicker">Chandrayaan-2 · Multi-modal image registration</div>
+    <div class="ll-title"><span>LunarLens</span></div>
     <div class="ll-sub">Sub-pixel image correspondence for Chandrayaan-2 that holds up across Sun angle, scale and viewpoint —
     aligning OHRC (0.25 m), TMC-2 (5 m) and IIRS (80 m) products onto one lunar reference grid.</div>
     <div class="ll-badges">
@@ -713,13 +724,13 @@ if "Quick Demo" in selected_mode:
                   "projective tilt and a 45° Sun-azimuth illumination change between the two views. "
                   "Because the warp is known exactly, the scorecard also reports error against ground truth.")
 
-    card("🚀", f"Quick Demo — {q_label}", q_desc + " Press <b>Run</b> to align the moving image onto the fixed reference and score it against ISRO's metrics.")
+    card("01", f"Quick demo — {q_label}", q_desc + " Run the registration to align the moving image onto the fixed reference and score it.")
 
     c1, c2 = st.columns(2, gap="medium")
     c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
     c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
 
-    if st.button("🚀 Run Registration Engine", type="primary", key="run_m1"):
+    if st.button("Run registration", type="primary", key="run_m1"):
         run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
     show_stored("m1")
 
@@ -727,11 +738,11 @@ if "Quick Demo" in selected_mode:
 # ═══════════════════════════════════════════════════════════════════════════
 # MODE 2 — 3-SENSOR FUSION
 # ═══════════════════════════════════════════════════════════════════════════
-elif "3-Sensor" in selected_mode:
-    card("🔬", "3-Sensor Multi-Layer Fusion",
+elif "Multi-Sensor" in selected_mode:
+    card("02", "Multi-sensor fusion",
          "Co-registers simulated products of all three Chandrayaan-2 imagers — <b>OHRC 0.25 m</b> panchromatic, "
          "<b>TMC-2 5 m</b> stereo terrain and <b>IIRS 80 m</b> hyperspectral mineral bands — onto one lunar basemap, "
-         "then lets you toggle the layers of the fused GIS product.")
+         "then lets you toggle the layers of the fused product.")
 
     st.markdown("**Reference basemap (fixed target)**")
     st.image(load_image(DATA["basemap"]), caption="Lunar reference basemap — every sensor is aligned onto this grid", width="stretch")
@@ -742,28 +753,28 @@ elif "3-Sensor" in selected_mode:
     s2.image(load_image(DATA["tmc2"]), caption="TMC-2 · 5 m · stereo RGB", width="stretch")
     s3.image(load_image(DATA["iirs"]), caption="IIRS · 80 m · mineral false-colour", width="stretch")
 
-    if st.button("🚀 Execute 3-Sensor Co-Registration", type="primary", key="run_m2"):
+    if st.button("Run multi-sensor co-registration", type="primary", key="run_m2"):
         settings = {**current_settings(), "enable_mc_dropout": False}
         ref_img = load_image(DATA["basemap"])
         out = {}
-        with st.status("🛰️ Co-registering three sensors…", expanded=True) as status:
+        with st.status("Co-registering three sensors…", expanded=True) as status:
             for name, k in (("OHRC", "ohrc"), ("TMC-2", "tmc2"), ("IIRS", "iirs")):
-                status.update(label=f"🛰️ Registering {name} → basemap…")
+                status.update(label=f"Registering {name} → basemap…")
                 try:
                     r = pipeline.run(load_image(DATA[k]), ref_img, save_visuals=False, **settings)
                 except Exception as e:  # noqa: BLE001
-                    status.update(label=f"❌ {name} failed", state="error")
-                    st.error(f"⚠️ {name} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
+                    status.update(label=f"{name} failed", state="error")
+                    st.error(f"{name} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
                     out = None
                     break
                 r = attach_ground_truth(r, DATA["suite_gt"].get(k))
                 rep = r["report"]
                 gt_txt = f", ground-truth error {rep['gt_rmse']:.3f} px" if "gt_rmse" in rep else ""
-                st.write(f"✅ **{name}** — {rep['inlier_match_count']} tie-points, inlier RMSE {rep['rmse']:.3f} px{gt_txt}, {rep['elapsed_time_sec']:.1f} s")
+                st.write(f"**{name}** — {rep['inlier_match_count']} tie-points, inlier RMSE {rep['rmse']:.3f} px{gt_txt}, {rep['elapsed_time_sec']:.1f} s")
                 out[k] = r
             if out is not None:
                 worst = max(out[k]["report"]["rmse"] for k in out)
-                status.update(label=f"✅ All three sensors co-registered — worst-case RMSE {worst:.3f} px", state="complete", expanded=False)
+                status.update(label=f"All three sensors co-registered — worst-case inlier RMSE {worst:.3f} px", state="complete", expanded=False)
                 st.session_state["m2_results"] = {"ref_img": ref_img, "res": out, "settings": settings}
             else:
                 st.session_state.pop("m2_results", None)
@@ -771,11 +782,11 @@ elif "3-Sensor" in selected_mode:
     if "m2_results" in st.session_state:
         m2 = st.session_state["m2_results"]
         if m2["settings"] != {**current_settings(), "enable_mc_dropout": False}:
-            st.info("⚙️ Sidebar settings changed since this run — press **Execute** again to apply them.")
+            st.info("Sidebar settings changed since this run — run again to apply them.")
         ref_img, res = m2["ref_img"], m2["res"]
 
         st.markdown("---")
-        st.header("🗺️ Fused multi-sensor product")
+        st.header("Fused multi-sensor product")
         st.caption("Toggle layers to see IIRS mineral signatures and TMC-2 terrain context land on the OHRC high-resolution base — all in one coordinate system.")
         l1, l2, l3 = st.columns(3)
         layer_ohrc = l1.checkbox("OHRC optical base (0.25 m)", value=True, key="layer_ohrc")
@@ -806,10 +817,10 @@ elif "3-Sensor" in selected_mode:
             if all("gt_rmse" in res[k]["report"] for k in keys):
                 acc["GT error (px)"] = [f"{res[k]['report']['gt_rmse']:.3f}" for k in keys]
             st.table(acc)
-            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (ISRO's uniform-distribution criterion). "
+            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (the uniform-distribution criterion). "
                        "GT error = estimated transform vs the exact warp each simulated product was built with.")
 
-        with st.expander("🔎 Inspect a single sensor's full deliverables"):
+        with st.expander("Inspect a single sensor's full report"):
             pick = st.radio("Sensor", ["OHRC", "TMC-2", "IIRS"], horizontal=True, key="m2_pick", label_visibility="collapsed")
             render_results(res[{"OHRC": "ohrc", "TMC-2": "tmc2", "IIRS": "iirs"}[pick]], f"m2_{pick}")
 
@@ -835,23 +846,23 @@ else:
     ]
     EXAMPLE_PAIRS = [p for p in EXAMPLE_PAIRS if os.path.exists(p["src"]) and os.path.exists(p["ref"])]
 
-    card("📁", "Register Any Pair",
+    card("03", "Register any pair",
          "Upload a <b>moving</b> image and a <b>fixed</b> reference — any lunar imagery, any sensor, any lighting — "
-         "or pick a bundled example. The same pipeline runs either way and returns the full ISRO scorecard.")
+         "or pick a bundled example. The same pipeline runs either way and returns the full evaluation report.")
 
-    with st.expander("💡 No images handy? Pick a bundled pair", expanded=False):
+    with st.expander("Bundled example pairs", expanded=False):
         for i in range(0, len(EXAMPLE_PAIRS), 3):
             cols = st.columns(3, gap="medium")
             for j, pair in enumerate(EXAMPLE_PAIRS[i:i + 3]):
                 with cols[j]:
                     st.image(pair["src"], caption=f"{pair['badge']} · {pair['name']}", width="stretch")
                     st.caption(pair["desc"])
-                    if st.button("Use this pair →", key=f"ex_{i + j}", width="stretch"):
+                    if st.button("Use this pair", key=f"ex_{i + j}", width="stretch"):
                         st.session_state["m3_pair"] = pair
                         st.session_state.pop("m3_results", None)
                         st.rerun()
 
-    st.markdown("**Or upload your own**")
+    st.markdown("**Upload your own pair**")
     u1, u2 = st.columns(2, gap="medium")
     u_src = u1.file_uploader("Moving source image", type=["png", "jpg", "jpeg", "tif", "tiff"], key="u_src")
     u_ref = u2.file_uploader("Fixed reference image", type=["png", "jpg", "jpeg", "tif", "tiff"], key="u_ref")
@@ -873,17 +884,17 @@ else:
             active_label = f"{u_src.name} → {u_ref.name}"
             source_id = ("upload", u_src.name, u_src.size, u_ref.name, u_ref.size)
         except Image.DecompressionBombError:
-            st.error("⚠️ That image is too large to decode safely (over 60 megapixels). Please downscale it first.")
+            st.error("That image is too large to decode safely (over 60 megapixels). Please downscale it first.")
         except ValueError as e:
-            st.error(f"⚠️ {e}")
+            st.error(str(e))
         except Exception as e:  # noqa: BLE001
-            st.error(f"⚠️ Could not read the uploaded images: `{type(e).__name__}: {e}`")
+            st.error(f"Could not read the uploaded images: `{type(e).__name__}: {e}`")
 
     elif "m3_pair" in st.session_state:
         pair = st.session_state["m3_pair"]
         if os.path.exists(pair["src"]) and os.path.exists(pair["ref"]):
-            st.info(f"📌 Loaded example: **{pair['name']}** — {pair['desc']}")
-            if st.button("↻ Clear selection", key="m3_clear"):
+            st.info(f"Loaded example: **{pair['name']}** — {pair['desc']}")
+            if st.button("Clear selection", key="m3_clear"):
                 st.session_state.pop("m3_pair", None)
                 st.session_state.pop("m3_results", None)
                 st.rerun()
@@ -898,7 +909,7 @@ else:
         p1, p2 = st.columns(2, gap="medium")
         p1.image(src_img, caption=f"Source — {active_label}", width="stretch")
         p2.image(ref_img, caption="Reference", width="stretch")
-        if st.button("🚀 Register These Images", type="primary", key="run_m3"):
+        if st.button("Register this pair", type="primary", key="run_m3"):
             run_and_store("m3", src_img, ref_img, active_label, source_id=source_id, gt=source_gt)
         show_stored("m3", source_id=source_id)
     else:
@@ -909,7 +920,7 @@ else:
 # FOOTER
 # ═══════════════════════════════════════════════════════════════════════════
 st.markdown(
-    "<div class='ll-footer'><span>Team LunarLens · Smart India Hackathon 2026 · Space Technology</span>"
-    "<span>DINOv2 (Apache-2.0) · SuperPoint (MIT) · LightGlue (Apache-2.0) · OpenCV (Apache-2.0) — no cloud calls, runs fully offline</span></div>",
+    "<div class='ll-footer'><span>LunarLens · Chandrayaan-2 multi-modal image registration</span>"
+    "<span>DINOv2 · SuperPoint · LightGlue · OpenCV — open-source models, no cloud calls, runs fully offline</span></div>",
     unsafe_allow_html=True,
 )
