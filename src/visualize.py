@@ -41,6 +41,12 @@ def draw_matches_side_by_side(
     canvas[:h0, :w0] = img0
     canvas[:h1, w0:] = img1
 
+    # Handle 0 matches gracefully
+    if len(src_kpts) == 0:
+        cv2.putText(canvas, "No matches found", (W // 2 - 120, H // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2, cv2.LINE_AA)
+        return canvas
+
     if inlier_mask is None:
         inlier_mask = np.ones(len(src_kpts), dtype=bool)
 

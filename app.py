@@ -109,6 +109,9 @@ def render_scorecard_and_tabs(results):
     st.markdown("---")
     st.header("📊 ISRO Evaluation Deliverables")
 
+    if report.get('inlier_match_count', 0) == 0:
+        st.error("⚠️ Registration failed — 0 inlier matches found. The images may not overlap, or the scale/lighting difference is too extreme. Try: (1) Enable Hierarchical Matching, (2) Increase CLAHE to 5.0+, (3) Make sure both images show the same lunar region.")
+
     cols = st.columns(5 if enable_mc_dropout else 4)
     with cols[0]:
         st.metric(
@@ -203,7 +206,7 @@ if "Quick Demo" in selected_mode:
         st.image(load_image(ref_path), caption="Reference: Lunar Basemap (Fixed)", use_container_width=True)
 
     if st.button("🚀 Run Registration Engine", type="primary"):
-        with st.spinner("Processing on CPU... This heavy pipeline (DINOv2 + MC Dropout + Hierarchical) takes ~60-90 seconds. Please wait..."):
+        with st.spinner("Executing Multi-Modal Registration Pipeline (DINOv2 Semantic Extraction + LightGlue Dense Matching + RANSAC Verification)..."):
             results = pipeline.run(
                 src_path, ref_path, save_visuals=False,
                 clahe_clip=clahe_clip,
@@ -249,14 +252,30 @@ elif "3-Sensor" in selected_mode:
                                    clahe_clip=clahe_clip, ransac_thresh=ransac_thresh, 
                                    enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
 
+            # Store results in session_state so layer toggles don't lose data
+            st.session_state["mode2_results"] = {
+                "ref_img": ref_img,
+                "res_ohrc": res_ohrc,
+                "res_tmc": res_tmc,
+                "res_iirs": res_iirs,
+            }
+
         st.success("✅ All 3 sensors co-registered with sub-pixel alignment!")
+
+    # Render results from session_state (persists across checkbox re-runs)
+    if "mode2_results" in st.session_state:
+        m2 = st.session_state["mode2_results"]
+        ref_img = m2["ref_img"]
+        res_ohrc = m2["res_ohrc"]
+        res_tmc = m2["res_tmc"]
+        res_iirs = m2["res_iirs"]
 
         st.header("🗺️ Interactive Multi-Layer GIS Fusion Inspector")
         st.markdown("Toggle sensor layers to see how minerals (IIRS) and 3D terrain (TMC) overlay on high-res boulders (OHRC):")
 
-        layer_ohrc = st.checkbox("Layer 1: High-Resolution Optical Base (OHRC 0.25m)", value=True)
-        layer_tmc = st.checkbox("Layer 2: Stereo Terrain Context (TMC-2 5m)", value=True)
-        layer_iirs = st.checkbox("Layer 3: Mineral & Water-Ice Spectrometry (IIRS 80m)", value=True)
+        layer_ohrc = st.checkbox("Layer 1: High-Resolution Optical Base (OHRC 0.25m)", value=True, key="layer_ohrc")
+        layer_tmc = st.checkbox("Layer 2: Stereo Terrain Context (TMC-2 5m)", value=True, key="layer_tmc")
+        layer_iirs = st.checkbox("Layer 3: Mineral & Water-Ice Spectrometry (IIRS 80m)", value=True, key="layer_iirs")
 
         # Composite construction
         composite = np.zeros((*ref_img.shape[:2], 3), dtype=np.float32)
