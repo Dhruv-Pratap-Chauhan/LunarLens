@@ -193,8 +193,8 @@ if "Quick Demo" in selected_mode:
     </div>
     """, unsafe_allow_html=True)
     
-    src_path = paths["ohrc"]
-    ref_path = paths["basemap"]
+    src_path = "data/real/real_isro_ohrc_patch_source.png"
+    ref_path = "data/real/real_isro_ohrc_patch_reference.png"
     
     col1, col2 = st.columns(2)
     with col1:
@@ -223,6 +223,10 @@ elif "3-Sensor" in selected_mode:
     </div>
     """, unsafe_allow_html=True)
 
+    st.markdown("**Reference Basemap (Fixed Target):**")
+    st.image(load_image(paths["basemap"]), caption="Lunar Reference Basemap — All 3 sensors will be aligned to this", use_container_width=True)
+
+    st.markdown("**Source Images (Moving) — 3 Chandrayaan-2 Sensors:**")
     c1, c2, c3 = st.columns(3)
     with c1:
         st.image(load_image(paths["ohrc"]), caption="1. OHRC (0.25m)", use_container_width=True)
