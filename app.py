@@ -434,10 +434,10 @@ def _jsonable(o):
 
 def rmse_tier(rmse):
     if rmse < 0.5:
-        return "Sub-pixel ✓ (< 0.5 px)", "normal", "sub-pixel"
+        return "Sub-pixel ✓", "normal", "sub-pixel"
     if rmse < 1.0:
-        return "Pixel-accurate (< 1.0 px)", "off", "pixel-accurate"
-    return f"Above 1 px ({rmse:.2f})", "inverse", "above 1 px"
+        return "Pixel-accurate", "off", "pixel-accurate"
+    return "Above 1 px", "inverse", "above 1 px"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -472,7 +472,7 @@ def render_results(results, key):
     with cols[0]:
         st.metric("Inlier RMSE", f"{rmse:.3f} px" if np.isfinite(rmse) else "—", delta=delta, delta_color=delta_color)
     with cols[1]:
-        st.metric("Inliers", f"{n_in}", delta=f"of {n_tot} candidates", delta_color="off")
+        st.metric("Inliers", f"{n_in}", delta=f"of {n_tot}", delta_color="off")
     with cols[2]:
         ratio = report.get("inlier_ratio", 0.0)
         st.metric("Inlier Ratio", f"{ratio*100:.1f}%", delta="Consistent" if ratio >= 0.5 else "Low consistency",
@@ -490,7 +490,7 @@ def render_results(results, key):
         with cols[col_i]:
             g = report["gt_rmse"]
             st.metric("Ground-Truth Error", f"{g:.3f} px",
-                      delta=f"max {report['gt_max']:.2f} px · {'sub-pixel ✓' if g < 0.5 else 'above 0.5 px'}",
+                      delta=f"max {report['gt_max']:.2f} px",
                       delta_color="normal" if g < 0.5 else "inverse")
     if has_gt:
         st.caption("Inlier RMSE measures keypoint scatter and moves with the RANSAC threshold. "
