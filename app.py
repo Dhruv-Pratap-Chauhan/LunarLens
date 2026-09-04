@@ -24,6 +24,74 @@ from src.data_loader import load_image
 from src.registration import create_blended_overlay, warp_image
 from src.visualize import draw_matches_side_by_side
 
+import base64
+import io as _io
+
+
+MAX_SLIDER_WIDTH = 820
+MAX_SLIDER_HEIGHT = 620
+
+
+def render_before_after_slider(before_u8, after_u8):
+    """Custom HTML/JS before-after slider with reliable Streamlit sizing.
+
+    Both images must be uint8 RGB and the same shape. Fits the pair inside
+    a MAX_SLIDER_WIDTH x MAX_SLIDER_HEIGHT box preserving aspect ratio,
+    then sizes the iframe to match so nothing is clipped.
+    """
+    def _to_data_uri(arr):
+        buf = _io.BytesIO()
+        Image.fromarray(arr).save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    h, w = before_u8.shape[:2]
+    scale = min(MAX_SLIDER_WIDTH / w, MAX_SLIDER_HEIGHT / h, 1.0)
+    box_w = int(round(w * scale))
+    box_h = int(round(h * scale))
+
+    before_uri = _to_data_uri(before_u8)
+    after_uri = _to_data_uri(after_u8)
+
+    html = f"""
+    <div id="ba-container" style="position:relative;width:{box_w}px;height:{box_h}px;margin:0 auto;overflow:hidden;user-select:none;border-radius:8px;background:#000;">
+      <img src="{after_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
+      <div id="ba-clip" style="position:absolute;top:0;left:0;width:50%;height:100%;overflow:hidden;">
+        <img src="{before_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
+        <div style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.7);color:#fff;padding:4px 10px;border-radius:4px;font-family:system-ui;font-size:12px;font-weight:600;letter-spacing:0.5px;">BEFORE</div>
+      </div>
+      <div style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.7);color:#00FFB3;padding:4px 10px;border-radius:4px;font-family:system-ui;font-size:12px;font-weight:600;letter-spacing:0.5px;">AFTER</div>
+      <div id="ba-handle" style="position:absolute;top:0;left:50%;width:3px;height:100%;background:#00FFB3;box-shadow:0 0 8px rgba(0,255,179,0.6);cursor:ew-resize;transform:translateX(-50%);pointer-events:none;">
+        <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;background:#00FFB3;border-radius:50%;box-shadow:0 0 12px rgba(0,255,179,0.9);display:flex;align-items:center;justify-content:center;color:#040721;font-weight:900;font-size:18px;pointer-events:none;">⇄</div>
+      </div>
+    </div>
+    <script>
+      (function(){{
+        const c = document.getElementById('ba-container');
+        const clip = document.getElementById('ba-clip');
+        const handle = document.getElementById('ba-handle');
+        let dragging = false;
+        function setPct(pct){{
+          pct = Math.max(0, Math.min(100, pct));
+          clip.style.width = pct + '%';
+          handle.style.left = pct + '%';
+        }}
+        function fromEvent(e){{
+          const rect = c.getBoundingClientRect();
+          const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+          setPct((x / rect.width) * 100);
+        }}
+        c.addEventListener('mousedown', e => {{ dragging = true; e.preventDefault(); fromEvent(e); }});
+        window.addEventListener('mousemove', e => {{ if(dragging) fromEvent(e); }});
+        window.addEventListener('mouseup', () => dragging = false);
+        c.addEventListener('touchstart', e => {{ dragging = true; fromEvent(e); }}, {{passive:true}});
+        window.addEventListener('touchmove', e => {{ if(dragging) fromEvent(e); }}, {{passive:true}});
+        window.addEventListener('touchend', () => dragging = false);
+        c.style.cursor = 'ew-resize';
+      }})();
+    </script>
+    """
+    st.components.v1.html(html, height=box_h + 10, scrolling=False)
+
 st.set_page_config(
     page_title="LunarLens — ISRO SIH 2026",
     page_icon="🛰️",
@@ -197,10 +265,10 @@ def render_scorecard_and_tabs(results):
             st.metric(label="MC Dropout Confidence", value=f"{report.get('mean_confidence', 0.0):.2f}", delta="Reliable" if report.get("mean_confidence", 0.0) > 0.7 else "Uncertain")
 
     # Tabs based on features enabled
-    tab_names = ["🔗 Correspondences", "🗺️ Aligned Overlay", "📐 Matrices & Details"]
+    tab_names = ["🔗 Correspondences", "🗺️ Aligned Overlay", "🎚️ Before / After", "📐 Matrices & Details"]
     if enable_hierarchical and "hierarchical_stages" in report:
         tab_names.append("🔍 Hierarchical Zoom")
-        
+
     tabs = st.tabs(tab_names)
 
     with tabs[0]:
@@ -225,6 +293,25 @@ def render_scorecard_and_tabs(results):
             st.image(false_col, caption="False Color Alignment Map (Red: Ref, Cyan: Warped)", use_container_width=True)
 
     with tabs[2]:
+        st.subheader("Drag the divider — Before vs After alignment")
+        if results["homography"] is None:
+            st.warning("No homography estimated — nothing to compare.")
+        else:
+            ref = results["reference_raw"]
+            src = results["source_raw"]
+            rh, rw = ref.shape[:2]
+
+            src_resized = cv2.resize(src, (rw, rh), interpolation=cv2.INTER_LINEAR)
+            before_blend, _ = create_blended_overlay(src_resized, ref, alpha=0.5)
+            after_blend, _ = create_blended_overlay(results["warped_source"], ref, alpha=0.5)
+
+            before_u8 = (np.clip(before_blend, 0, 1) * 255).astype(np.uint8)
+            after_u8 = (np.clip(after_blend, 0, 1) * 255).astype(np.uint8)
+
+            render_before_after_slider(before_u8, after_u8)
+            st.caption("Left half shows the raw source overlaid on the reference. Right half shows the LunarLens-registered result. Drag the ⇄ handle to sweep between them.")
+
+    with tabs[3]:
         st.subheader("Algorithm Metadata")
         c1, c2 = st.columns(2)
         with c1:
@@ -238,9 +325,9 @@ def render_scorecard_and_tabs(results):
             st.markdown(f"**Grid Uniformity Coverage:** `{report.get('distribution_coverage', 0)*100:.1f}%`")
             if enable_mc_dropout:
                 st.markdown(f"**High Confidence Tie-Points:** `{report.get('high_confidence_count', 0)}`")
-                
+
     if enable_hierarchical and "hierarchical_stages" in report:
-        with tabs[3]:
+        with tabs[4]:
             st.subheader("3-Stage Coarse-to-Fine Progression")
             st.markdown("Shows how accuracy improves as resolution increases.")
             stages = report["hierarchical_stages"]
