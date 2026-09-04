@@ -1,153 +1,190 @@
 """
-Streamlit Web Application — Chandrayaan-2 Multi-Modal Lunar Image Registration.
+LunarLens — Streamlit dashboard for Chandrayaan-2 multi-modal lunar image
+registration (SIH 2026 · Space Technology · Problem statement by ISRO / SAC).
 
-Clean 3-Mode Structure for Prototype Presentation:
-1. 🚀 Quick Demo (Pre-loaded OHRC)
-2. 🔬 3-Sensor Multi-Layer Fusion
-3. 📁 Custom Image Upload
+Three modes:
+  1. Quick Demo         — one-click registration on a bundled pair
+  2. 3-Sensor Fusion    — OHRC + TMC-2 + IIRS co-registered to one basemap
+  3. Register Any Pair  — judge uploads, or picks a bundled example
+
+Results for every mode live in st.session_state so tab clicks, sliders and
+layer toggles never wipe a finished run. Every pipeline call is wrapped so a
+failure surfaces as a friendly error, never a traceback.
 """
 
-import streamlit as st
-import numpy as np
-import cv2
-from PIL import Image
+import base64
+import io
+import json
 import os
 import sys
 
-# Ensure package root is in path
+import cv2
+import numpy as np
+import streamlit as st
+import streamlit.components.v1 as components
+from PIL import Image
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from src.config import DEVICE, MODEL_SIZE
+from src.config import DEVICE, MODEL_SIZE, get_model_config
+from src.data_loader import load_image
+from src.generate_sample_data import create_lunar_test_pair
 from src.generate_sensor_suite import generate_sensor_suite
 from src.pipeline import LunarRegistrationPipeline
-from src.data_loader import load_image
 from src.registration import create_blended_overlay, warp_image
 from src.visualize import draw_matches_side_by_side
 
-import base64
-import io as _io
+# Decompression-bomb guard: refuse to decode absurdly large uploads before
+# they can exhaust RAM. ~60 MP is far above anything a judge will bring.
+Image.MAX_IMAGE_PIXELS = 60_000_000
 
-
+MAX_UPLOAD_DIM = 2048
+MIN_UPLOAD_DIM = 200
 MAX_SLIDER_WIDTH = 820
 MAX_SLIDER_HEIGHT = 620
 
-
-def render_before_after_slider(before_u8, after_u8):
-    """Custom HTML/JS before-after slider with reliable Streamlit sizing.
-
-    Both images must be uint8 RGB and the same shape. Fits the pair inside
-    a MAX_SLIDER_WIDTH x MAX_SLIDER_HEIGHT box preserving aspect ratio,
-    then sizes the iframe to match so nothing is clipped.
-    """
-    def _to_data_uri(arr):
-        buf = _io.BytesIO()
-        Image.fromarray(arr).save(buf, format="PNG")
-        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-
-    h, w = before_u8.shape[:2]
-    scale = min(MAX_SLIDER_WIDTH / w, MAX_SLIDER_HEIGHT / h, 1.0)
-    box_w = int(round(w * scale))
-    box_h = int(round(h * scale))
-
-    before_uri = _to_data_uri(before_u8)
-    after_uri = _to_data_uri(after_u8)
-
-    html = f"""
-    <div id="ba-container" style="position:relative;width:{box_w}px;height:{box_h}px;margin:0 auto;overflow:hidden;user-select:none;border-radius:8px;background:#000;">
-      <img src="{after_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
-      <div id="ba-clip" style="position:absolute;top:0;left:0;width:50%;height:100%;overflow:hidden;">
-        <img src="{before_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
-        <div style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.7);color:#fff;padding:4px 10px;border-radius:4px;font-family:system-ui;font-size:12px;font-weight:600;letter-spacing:0.5px;">BEFORE</div>
-      </div>
-      <div style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.7);color:#00FFB3;padding:4px 10px;border-radius:4px;font-family:system-ui;font-size:12px;font-weight:600;letter-spacing:0.5px;">AFTER</div>
-      <div id="ba-handle" style="position:absolute;top:0;left:50%;width:3px;height:100%;background:#00FFB3;box-shadow:0 0 8px rgba(0,255,179,0.6);cursor:ew-resize;transform:translateX(-50%);pointer-events:none;">
-        <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;background:#00FFB3;border-radius:50%;box-shadow:0 0 12px rgba(0,255,179,0.9);display:flex;align-items:center;justify-content:center;color:#040721;font-weight:900;font-size:18px;pointer-events:none;">⇄</div>
-      </div>
-    </div>
-    <script>
-      (function(){{
-        const c = document.getElementById('ba-container');
-        const clip = document.getElementById('ba-clip');
-        const handle = document.getElementById('ba-handle');
-        let dragging = false;
-        function setPct(pct){{
-          pct = Math.max(0, Math.min(100, pct));
-          clip.style.width = pct + '%';
-          handle.style.left = pct + '%';
-        }}
-        function fromEvent(e){{
-          const rect = c.getBoundingClientRect();
-          const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
-          setPct((x / rect.width) * 100);
-        }}
-        c.addEventListener('mousedown', e => {{ dragging = true; e.preventDefault(); fromEvent(e); }});
-        window.addEventListener('mousemove', e => {{ if(dragging) fromEvent(e); }});
-        window.addEventListener('mouseup', () => dragging = false);
-        c.addEventListener('touchstart', e => {{ dragging = true; fromEvent(e); }}, {{passive:true}});
-        window.addEventListener('touchmove', e => {{ if(dragging) fromEvent(e); }}, {{passive:true}});
-        window.addEventListener('touchend', () => dragging = false);
-        c.style.cursor = 'ew-resize';
-      }})();
-    </script>
-    """
-    st.components.v1.html(html, height=box_h + 10, scrolling=False)
-
+# ═══════════════════════════════════════════════════════════════════════════
+# PAGE SETUP & THEME
+# ═══════════════════════════════════════════════════════════════════════════
 st.set_page_config(
-    page_title="LunarLens — ISRO SIH 2026",
+    page_title="LunarLens — Chandrayaan-2 Registration | SIH 2026",
     page_icon="🛰️",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Custom Space-Themed CSS
 st.markdown("""
 <style>
-    .main {
-        background-color: #040721;
-        color: #FFFFFF;
-    }
-    .stMetric {
-        background-color: #08103E;
-        padding: 14px;
-        border-radius: 10px;
-        border: 1px solid #00C8FF;
-    }
-    h1, h2, h3 {
-        color: #00FFB3 !important;
-    }
-    .sensor-card {
-        background-color: #0D1B4A;
-        border-left: 4px solid #FF6B00;
-        padding: 12px;
-        border-radius: 6px;
-        margin-bottom: 12px;
-    }
-    .hero-text {
-        font-size: 1.2rem;
-        color: #B0C4DE;
-        margin-bottom: 20px;
-    }
+  /* ── App canvas ─────────────────────────────────────────────────── */
+  .stApp {
+    background:
+      radial-gradient(1200px 600px at 8% -10%, rgba(19, 46, 122, 0.85) 0%, rgba(19,46,122,0) 60%),
+      radial-gradient(900px 520px at 95% 0%, rgba(0, 120, 110, 0.45) 0%, rgba(0,120,110,0) 55%),
+      #050A1F;
+  }
+  .block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1400px; }
+  [data-testid="stAppDeployButton"], #MainMenu { display: none !important; }
+
+  /* ── Sidebar ────────────────────────────────────────────────────── */
+  section[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #0B1440 0%, #070E2E 100%);
+    border-right: 1px solid rgba(0, 255, 179, 0.14);
+  }
+  section[data-testid="stSidebar"] h3 { font-size: 0.82rem; letter-spacing: 0.12em; text-transform: uppercase; color: #8FA6D6 !important; margin-bottom: 0.2rem; }
+
+  /* ── Typography ─────────────────────────────────────────────────── */
+  h1, h2, h3 { color: #EAF2FF !important; letter-spacing: -0.01em; }
+  h2 { font-size: 1.55rem !important; margin-top: 0.4rem !important; }
+  h3 { font-size: 1.12rem !important; }
+
+  /* ── Hero ───────────────────────────────────────────────────────── */
+  .ll-hero {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
+    padding: 26px 30px 22px 30px; margin-bottom: 18px;
+    border-radius: 18px;
+    background: linear-gradient(135deg, rgba(13, 27, 74, 0.92) 0%, rgba(8, 16, 62, 0.92) 60%, rgba(5, 40, 48, 0.92) 100%);
+    border: 1px solid rgba(0, 200, 255, 0.22);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .ll-kicker { font-size: 0.72rem; letter-spacing: 0.18em; text-transform: uppercase; color: #00FFB3; font-weight: 700; margin-bottom: 8px; }
+  .ll-title { font-size: 2.6rem; font-weight: 800; color: #FFFFFF; line-height: 1.05; margin: 0 0 8px 0; }
+  .ll-title span { background: linear-gradient(90deg, #00FFB3, #00C8FF); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .ll-sub { font-size: 1.02rem; color: #B7C6E6; max-width: 820px; line-height: 1.5; }
+  .ll-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .ll-badge {
+    font-size: 0.74rem; font-weight: 600; letter-spacing: 0.03em; padding: 5px 11px; border-radius: 999px;
+    color: #CFE3FF; background: rgba(0, 200, 255, 0.10); border: 1px solid rgba(0, 200, 255, 0.28);
+  }
+  .ll-badge.target { color: #041022; background: linear-gradient(90deg, #00FFB3, #00C8FF); border: 0; }
+  .ll-chips { display: flex; flex-direction: column; gap: 8px; min-width: 150px; }
+  .ll-chip {
+    display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: #8FA6D6;
+  }
+  .ll-chip b { color: #00FFB3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-transform: none; }
+
+  /* ── Mode cards ─────────────────────────────────────────────────── */
+  .ll-card {
+    display: flex; gap: 16px; align-items: flex-start; padding: 16px 18px; margin: 4px 0 16px 0;
+    border-radius: 14px; background: rgba(13, 27, 74, 0.55); border: 1px solid rgba(255, 107, 0, 0.35);
+    border-left: 4px solid #FF6B00;
+  }
+  .ll-card-icon { font-size: 1.7rem; line-height: 1; }
+  .ll-card-title { font-weight: 700; color: #FFFFFF; font-size: 1.05rem; margin-bottom: 3px; }
+  .ll-card-desc { color: #B7C6E6; font-size: 0.93rem; line-height: 1.45; }
+
+  /* ── Metric tiles ───────────────────────────────────────────────── */
+  div[data-testid="stMetric"] {
+    background: linear-gradient(160deg, rgba(13, 27, 74, 0.9), rgba(8, 16, 62, 0.9));
+    border: 1px solid rgba(0, 200, 255, 0.25); border-radius: 14px; padding: 16px 18px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  div[data-testid="stMetricLabel"] p { color: #9FB3D9 !important; font-size: 0.74rem !important; text-transform: uppercase; letter-spacing: 0.09em; font-weight: 600; }
+  div[data-testid="stMetricValue"] { color: #FFFFFF; font-weight: 700; }
+
+  /* ── Tabs ───────────────────────────────────────────────────────── */
+  div[data-testid="stTabs"] button[role="tab"] { font-weight: 600; color: #9FB3D9; padding: 10px 14px; }
+  div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] { color: #00FFB3; }
+  div[data-testid="stTabs"] [data-baseweb="tab-highlight"] { background-color: #00FFB3; height: 3px; }
+  div[data-testid="stTabs"] [data-baseweb="tab-border"] { background-color: rgba(0, 200, 255, 0.18); }
+
+  /* ── Buttons ────────────────────────────────────────────────────── */
+  button[kind="primary"], button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(90deg, #00FFB3 0%, #00C8FF 100%) !important;
+    color: #041022 !important; font-weight: 800 !important; letter-spacing: 0.02em;
+    border: 0 !important; border-radius: 12px !important; padding: 0.6rem 1.4rem !important;
+    box-shadow: 0 0 24px rgba(0, 255, 179, 0.35);
+  }
+  button[kind="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover { box-shadow: 0 0 34px rgba(0, 255, 179, 0.6); transform: translateY(-1px); }
+
+  /* ── Expanders / status ─────────────────────────────────────────── */
+  div[data-testid="stExpander"] { border: 1px solid rgba(0, 200, 255, 0.2); border-radius: 12px; background: rgba(8, 16, 62, 0.45); }
+  div[data-testid="stExpander"] summary { font-weight: 600; }
+
+  /* ── Misc ───────────────────────────────────────────────────────── */
+  .ll-footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); color: #6F84B0; font-size: 0.8rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .ll-note { color: #8FA6D6; font-size: 0.85rem; }
+  img { border-radius: 10px; }
 </style>
 """, unsafe_allow_html=True)
 
 
-@st.cache_resource
+# ═══════════════════════════════════════════════════════════════════════════
+# CACHED RESOURCES (run once per server process, not per rerun)
+# ═══════════════════════════════════════════════════════════════════════════
+@st.cache_resource(show_spinner="🛰️ Warming up the registration engine — DINOv2 · SuperPoint · LightGlue (first launch only)…")
 def load_pipeline():
     return LunarRegistrationPipeline()
 
+
+@st.cache_resource(show_spinner="🌙 Preparing demo datasets…")
+def prepare_datasets():
+    suite = generate_sensor_suite()
+    demo_src, demo_ref = create_lunar_test_pair()
+    return {**suite, "demo_src": demo_src, "demo_ref": demo_ref}
+
+
 pipeline = load_pipeline()
+DATA = prepare_datasets()
+CFG = get_model_config()
 
 
-# ── INPUT VALIDATION & SAFE PIPELINE WRAPPERS ───────────────────────────
-MAX_UPLOAD_DIM = 2048
-MIN_UPLOAD_DIM = 200
+# ═══════════════════════════════════════════════════════════════════════════
+# HELPERS
+# ═══════════════════════════════════════════════════════════════════════════
+def card(icon, title, desc):
+    st.markdown(
+        f'<div class="ll-card"><div class="ll-card-icon">{icon}</div>'
+        f'<div><div class="ll-card-title">{title}</div><div class="ll-card-desc">{desc}</div></div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def prep_upload(pil_or_np, label="image"):
     """
-    Validate and normalize a judge-uploaded image so it survives the
-    pipeline. Returns (numpy_uint8_array, warnings_list) or raises
-    ValueError with a message safe to show the user.
+    Validate and normalize a judge-uploaded image so it survives the pipeline.
+    Returns (uint8 array, warnings) or raises ValueError with a user-safe message.
     """
     img = np.array(pil_or_np) if not isinstance(pil_or_np, np.ndarray) else pil_or_np
     warnings = []
@@ -164,414 +201,648 @@ def prep_upload(pil_or_np, label="image"):
 
     h, w = img.shape[:2]
     if min(h, w) < MIN_UPLOAD_DIM:
-        raise ValueError(
-            f"{label} is too small ({w}×{h}). Please upload at least "
-            f"{MIN_UPLOAD_DIM}px on the shortest side."
-        )
+        raise ValueError(f"{label} is too small ({w}×{h}). Please upload at least {MIN_UPLOAD_DIM} px on the shortest side.")
 
     if max(h, w) > MAX_UPLOAD_DIM:
         scale = MAX_UPLOAD_DIM / max(h, w)
         new_w, new_h = int(round(w * scale)), int(round(h * scale))
         img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
-        warnings.append(
-            f"{label} auto-resized from {w}×{h} to {new_w}×{new_h} "
-            f"for faster processing."
-        )
+        warnings.append(f"{label} auto-resized from {w}×{h} to {new_w}×{new_h} for faster processing.")
 
     if float(img.mean()) < 15.0:
-        warnings.append(
-            f"{label} is very dark (mean brightness < 15/255) — "
-            f"feature matching may struggle."
-        )
+        warnings.append(f"{label} is very dark (mean brightness < 15/255) — feature matching may struggle.")
 
     return img, warnings
 
 
-PIPELINE_FAILURE_HINT = (
-    "\n\nTry: (1) Enable **Hierarchical Matching** in the sidebar, "
-    "(2) Raise **CLAHE** to 5.0+, "
-    "(3) Verify both images cover the same lunar region."
+FAILURE_HINT = (
+    " Try: **(1)** enable *Hierarchical Matching* in the sidebar, **(2)** raise *CLAHE* to 5.0+, "
+    "**(3)** check both images cover the same lunar region."
 )
 
 
-def safe_run_pipeline(src, ref, **kwargs):
-    """Wrap pipeline.run so any failure surfaces as an st.error, not a traceback."""
-    try:
-        return pipeline.run(src, ref, save_visuals=False, **kwargs)
-    except Exception as e:
-        st.error(f"⚠️ Registration pipeline failed: `{type(e).__name__}: {e}`" + PIPELINE_FAILURE_HINT)
-        return None
-
-# Ensure sensor datasets are generated
-paths = generate_sensor_suite()
-
-# ── SIDEBAR ─────────────────────────────────────────────────────────────
-st.sidebar.title("🛰️ LunarLens Engine")
-st.sidebar.markdown(f"**Device:** `{DEVICE}`")
-st.sidebar.markdown("---")
-
-selected_mode = st.sidebar.radio(
-    "🎯 Select Mode",
-    [
-        "🚀 Quick Demo (OHRC ➔ Basemap)",
-        "🔬 3-Sensor Multi-Layer Fusion",
-        "📁 Upload Your Own Data"
-    ]
-)
-
-st.sidebar.markdown("---")
-st.sidebar.markdown("### ⚙️ Algorithm Tuning")
-
-# Wires parameters directly into pipeline.run()
-clahe_clip = st.sidebar.slider("Illumination CLAHE Threshold", 1.0, 6.0, 3.0, 0.5)
-ransac_thresh = st.sidebar.slider("RANSAC Inlier Threshold (px)", 0.5, 8.0, 3.0, 0.5)
-
-st.sidebar.markdown("### 🧠 Advanced Models")
-enable_mc_dropout = st.sidebar.checkbox("Enable MC Dropout (Uncertainty)", value=True)
-enable_hierarchical = st.sidebar.checkbox("Enable Hierarchical Matching", value=False)
-
-st.sidebar.markdown("---")
-st.sidebar.image("https://upload.wikimedia.org/wikipedia/commons/b/bd/Indian_Space_Research_Organisation_Logo.svg", width=80)
-st.sidebar.caption("ISRO Smart India Hackathon 2026")
+def current_settings():
+    return {
+        "clahe_clip": clahe_clip,
+        "ransac_thresh": ransac_thresh,
+        "enable_mc_dropout": enable_mc_dropout,
+        "enable_hierarchical": enable_hierarchical,
+    }
 
 
-# ── HELPER FOR RENDERING RESULTS ────────────────────────────────────────
-def render_scorecard_and_tabs(results):
+def run_with_status(src, ref, label, settings, progress_lines=True):
+    """
+    Run the pipeline inside an st.status box that shows the six stages live.
+    Returns the results dict, or None (after showing an error) on failure.
+    """
+    with st.status(f"🛰️ Registering **{label}**…", expanded=True) as status:
+        def on_progress(i, n, msg):
+            status.update(label=f"🛰️ Step {i}/{n} — {msg}")
+            if progress_lines:
+                st.write(f"▶ **{i}/{n}** {msg}")
+
+        try:
+            results = pipeline.run(src, ref, save_visuals=False, progress_callback=on_progress, **settings)
+        except Exception as e:  # noqa: BLE001 — anything from torch/cv2 must become a UI message
+            status.update(label="❌ Registration failed", state="error", expanded=True)
+            st.error(f"⚠️ Pipeline error: `{type(e).__name__}: {e}`." + FAILURE_HINT)
+            return None
+
+        rep = results["report"]
+        if results["homography"] is None or rep.get("inlier_match_count", 0) == 0:
+            status.update(label="⚠️ No geometrically consistent matches found", state="error", expanded=False)
+        else:
+            status.update(
+                label=f"✅ Registered in {rep['elapsed_time_sec']:.1f} s — {rep['inlier_match_count']} tie-points, RMSE {rep['rmse']:.3f} px",
+                state="complete", expanded=False,
+            )
+    return results
+
+
+def run_and_store(key, src, ref, label, source_id=None):
+    settings = current_settings()
+    res = run_with_status(src, ref, label, settings)
+    if res is None:
+        st.session_state.pop(f"{key}_results", None)
+    else:
+        st.session_state[f"{key}_results"] = {"results": res, "settings": settings, "label": label, "source_id": source_id}
+
+
+def show_stored(key, source_id=None):
+    entry = st.session_state.get(f"{key}_results")
+    if not entry:
+        return
+    if source_id is not None and entry.get("source_id") != source_id:
+        st.session_state.pop(f"{key}_results", None)  # a different image pair is loaded now
+        return
+    if entry["settings"] != current_settings():
+        st.info("⚙️ Sidebar settings changed since this run — press **Run** again to apply them.")
+    render_results(entry["results"], key)
+
+
+def _to_data_uri(arr):
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def render_before_after_slider(before_u8, after_u8):
+    """Inline HTML/JS before-after slider sized to the image so nothing clips."""
+    h, w = before_u8.shape[:2]
+    scale = min(MAX_SLIDER_WIDTH / w, MAX_SLIDER_HEIGHT / h, 1.0)
+    box_w, box_h = int(round(w * scale)), int(round(h * scale))
+    before_uri, after_uri = _to_data_uri(before_u8), _to_data_uri(after_u8)
+
+    html = f"""
+    <div id="ba" style="position:relative;width:{box_w}px;height:{box_h}px;margin:0 auto;overflow:hidden;user-select:none;border-radius:12px;background:#000;box-shadow:0 12px 40px rgba(0,0,0,0.5);cursor:ew-resize;">
+      <img src="{after_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
+      <div id="ba-clip" style="position:absolute;top:0;left:0;width:50%;height:100%;overflow:hidden;">
+        <img src="{before_uri}" style="position:absolute;top:0;left:0;width:{box_w}px;height:{box_h}px;display:block;" />
+        <div style="position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.72);color:#fff;padding:5px 11px;border-radius:6px;font:600 12px system-ui;letter-spacing:.08em;">BEFORE</div>
+      </div>
+      <div style="position:absolute;top:10px;right:10px;background:rgba(0,0,0,0.72);color:#00FFB3;padding:5px 11px;border-radius:6px;font:600 12px system-ui;letter-spacing:.08em;">AFTER</div>
+      <div id="ba-handle" style="position:absolute;top:0;left:50%;width:3px;height:100%;background:#00FFB3;box-shadow:0 0 10px rgba(0,255,179,0.7);transform:translateX(-50%);pointer-events:none;">
+        <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:42px;height:42px;background:#00FFB3;border-radius:50%;box-shadow:0 0 14px rgba(0,255,179,0.9);display:flex;align-items:center;justify-content:center;color:#041022;font:900 18px system-ui;">⇄</div>
+      </div>
+    </div>
+    <script>
+      (function(){{
+        const c=document.getElementById('ba'),clip=document.getElementById('ba-clip'),h=document.getElementById('ba-handle');
+        let drag=false;
+        const set=p=>{{p=Math.max(0,Math.min(100,p));clip.style.width=p+'%';h.style.left=p+'%';}};
+        const from=e=>{{const r=c.getBoundingClientRect();const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;set(x/r.width*100);}};
+        c.addEventListener('mousedown',e=>{{drag=true;e.preventDefault();from(e);}});
+        window.addEventListener('mousemove',e=>{{if(drag)from(e);}});
+        window.addEventListener('mouseup',()=>drag=false);
+        c.addEventListener('touchstart',e=>{{drag=true;from(e);}},{{passive:true}});
+        window.addEventListener('touchmove',e=>{{if(drag)from(e);}},{{passive:true}});
+        window.addEventListener('touchend',()=>drag=false);
+      }})();
+    </script>"""
+    html = html.strip()
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=box_h + 12)  # Streamlit ≥ 1.62; components.html is deprecated
+    else:
+        components.html(html, height=box_h + 12, scrolling=False)
+
+
+def similarity_heatmap(sim_map, base_gray):
+    """DINOv2 per-patch similarity → colour heatmap blended over the source."""
+    h, w = base_gray.shape[:2]
+    sim = cv2.resize(sim_map.astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    lo, hi = float(sim.min()), float(sim.max())
+    sim = (sim - lo) / (hi - lo) if hi - lo > 1e-6 else np.zeros_like(sim)
+    heat = cv2.applyColorMap((sim * 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
+    heat = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    base = base_gray.astype(np.float32)
+    if base.max() > 1.0:
+        base = base / 255.0
+    base_rgb = np.stack([base] * 3, axis=-1)
+    return np.clip(0.42 * base_rgb + 0.58 * heat, 0, 1)
+
+
+def _dark_fig(figsize):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=figsize, facecolor="#0B1440")
+    ax.set_facecolor("#0B1440")
+    for s in ax.spines.values():
+        s.set_color("#2A3B6E")
+    ax.tick_params(colors="#9FB3D9", labelsize=9)
+    ax.xaxis.label.set_color("#9FB3D9")
+    ax.yaxis.label.set_color("#9FB3D9")
+    ax.title.set_color("#EAF2FF")
+    return fig, ax, plt
+
+
+def confidence_histogram(conf):
+    fig, ax, plt = _dark_fig((5.2, 3.1))
+    ax.hist(conf, bins=20, range=(0, 1), color="#00FFB3", edgecolor="#041022", linewidth=0.5)
+    ax.axvline(0.8, color="#FF6B00", linestyle="--", linewidth=1.2)
+    ax.text(0.81, ax.get_ylim()[1] * 0.92, "high-confidence ≥ 0.8", color="#FF6B00", fontsize=8)
+    ax.set_xlabel("Per-tie-point confidence  1 / (1 + σ)")
+    ax.set_ylabel("Tie-points")
+    ax.set_title(f"MC Dropout stability — {len(conf)} consistent tie-points", fontsize=10)
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+
+
+def tiepoint_grid(grid):
+    fig, ax, plt = _dark_fig((3.6, 3.3))
+    im = ax.imshow(grid, cmap="viridis")
+    n = grid.shape[0]
+    for r in range(n):
+        for c in range(n):
+            ax.text(c, r, str(int(grid[r, c])), ha="center", va="center",
+                    color="#FFFFFF" if grid[r, c] < grid.max() * 0.6 else "#041022", fontsize=10, fontweight="bold")
+    ax.set_xticks(range(n)); ax.set_yticks(range(n))
+    ax.set_xticklabels([f"c{i+1}" for i in range(n)]); ax.set_yticklabels([f"r{i+1}" for i in range(n)])
+    ax.set_title("Inlier tie-points per 4×4 cell", fontsize=10)
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04).ax.tick_params(colors="#9FB3D9", labelsize=8)
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+
+
+def _jsonable(o):
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, (np.floating, np.integer)):
+        return o.item()
+    if isinstance(o, np.bool_):
+        return bool(o)
+    return str(o)
+
+
+def rmse_tier(rmse):
+    if rmse < 0.5:
+        return "Sub-pixel ✓ (< 0.5 px)", "normal", "sub-pixel"
+    if rmse < 1.0:
+        return "Pixel-accurate (< 1.0 px)", "off", "pixel-accurate"
+    return f"Above 1 px ({rmse:.2f})", "inverse", "above 1 px"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# RESULTS RENDERER (shared by all modes)
+# ═══════════════════════════════════════════════════════════════════════════
+def render_results(results, key):
     report = results["report"]
-    
+    rmse = report["rmse"]
+    n_in = report.get("inlier_match_count", 0)
+    n_tot = report.get("total_matches", 0)
+    ok = results["homography"] is not None and n_in > 0
+    delta, delta_color, tier = rmse_tier(rmse)
+
     st.markdown("---")
     st.header("📊 ISRO Evaluation Deliverables")
 
-    if report.get('inlier_match_count', 0) == 0:
-        st.error("⚠️ Registration failed — 0 inlier matches found. The images may not overlap, or the scale/lighting difference is too extreme. Try: (1) Enable Hierarchical Matching, (2) Increase CLAHE to 5.0+, (3) Make sure both images show the same lunar region.")
-
-    rmse_val = report['rmse']
-    if rmse_val < 0.5:
-        rmse_delta, rmse_color = "Sub-pixel ✓ (< 0.5 px)", "normal"
-    elif rmse_val < 1.0:
-        rmse_delta, rmse_color = "Pixel-accurate (< 1.0 px)", "off"
+    if not ok:
+        st.error("⚠️ **Registration failed** — RANSAC found no geometrically consistent match set. "
+                 "The images may not overlap, or the scale/illumination gap is too large." + FAILURE_HINT)
     else:
-        rmse_delta, rmse_color = f"Above 1 px ({rmse_val:.2f})", "inverse"
+        st.success(f"✅ **Registered in {report['elapsed_time_sec']:.1f} s** — {n_in} verified tie-points out of "
+                   f"{n_tot} candidates, RMSE **{rmse:.3f} px** ({tier}), "
+                   f"{report.get('distribution_coverage', 0)*100:.0f}% of the 4×4 grid covered.")
 
-    cols = st.columns(5 if enable_mc_dropout else 4)
+    has_mc = "mean_confidence" in report
+    cols = st.columns(5 if has_mc else 4, gap="medium")
     with cols[0]:
-        st.metric(
-            label="RMSE Accuracy",
-            value=f"{rmse_val:.3f} px",
-            delta=rmse_delta,
-            delta_color=rmse_color,
-        )
+        st.metric("RMSE Accuracy", f"{rmse:.3f} px" if np.isfinite(rmse) else "—", delta=delta, delta_color=delta_color)
     with cols[1]:
-        st.metric(label="Inlier Matches", value=f"{report['inlier_match_count']}", delta=f"Total: {report.get('total_matches', 0)}")
+        st.metric("Inlier Matches", f"{n_in}", delta=f"of {n_tot} candidates", delta_color="off")
     with cols[2]:
-        st.metric(label="Inlier Ratio", value=f"{report['inlier_ratio']*100:.1f}%", delta="Consistent")
+        ratio = report.get("inlier_ratio", 0.0)
+        st.metric("Inlier Ratio", f"{ratio*100:.1f}%", delta="Consistent" if ratio >= 0.5 else "Low consistency",
+                  delta_color="normal" if ratio >= 0.5 else "inverse")
     with cols[3]:
-        st.metric(label="Processing Latency", value=f"{report['elapsed_time_sec']:.2f} s")
-    
-    if enable_mc_dropout:
+        st.metric("Processing Latency", f"{report['elapsed_time_sec']:.2f} s", delta=f"{DEVICE}", delta_color="off")
+    if has_mc:
         with cols[4]:
-            st.metric(label="MC Dropout Confidence", value=f"{report.get('mean_confidence', 0.0):.2f}", delta="Reliable" if report.get("mean_confidence", 0.0) > 0.7 else "Uncertain")
+            conf = report.get("mean_confidence", 0.0)
+            st.metric("MC Dropout Confidence", f"{conf:.2f}", delta="Reliable" if conf > 0.7 else "Uncertain",
+                      delta_color="normal" if conf > 0.7 else "inverse")
 
-    # Tabs based on features enabled
-    tab_names = ["🔗 Correspondences", "🗺️ Aligned Overlay", "🎚️ Before / After", "📐 Matrices & Details"]
-    if enable_hierarchical and "hierarchical_stages" in report:
-        tab_names.append("🔍 Hierarchical Zoom")
-
+    tab_names = ["🔗 Correspondences", "🎚️ Before / After", "🗺️ Overlay", "🧠 AI Insights", "📐 Details"]
+    stages = report.get("hierarchical_stages") or []
+    if stages:
+        tab_names.append("🔍 Coarse-to-Fine")
     tabs = st.tabs(tab_names)
 
+    # ── Correspondences ─────────────────────────────────────────────
     with tabs[0]:
-        st.subheader("LightGlue Dense Correspondences (Green: Inliers)")
+        st.subheader("SuperPoint + LightGlue correspondences")
+        st.caption("Green lines are RANSAC-verified inliers; blue lines were rejected as geometrically inconsistent. Up to 150 shown.")
         matches_vis = draw_matches_side_by_side(
-            results["source_raw"],
-            results["reference_raw"],
-            results["match_result"]["source_keypoints"],
-            results["match_result"]["reference_keypoints"],
-            inlier_mask=results["verify_result"].get("inlier_mask")
+            results["source_raw"], results["reference_raw"],
+            results["match_result"]["source_keypoints"], results["match_result"]["reference_keypoints"],
+            inlier_mask=results["verify_result"].get("inlier_mask"),
         )
-        st.image(matches_vis, use_container_width=True)
+        st.image(matches_vis, width="stretch")
 
+    # ── Before / After ──────────────────────────────────────────────
     with tabs[1]:
-        st.subheader("Co-Registered Blend View")
-        alpha = st.slider("Source Layer Opacity", 0.0, 1.0, 0.5, 0.05, key="alpha_"+str(np.random.randint(1000)))
-        blend, false_col = create_blended_overlay(results["warped_source"], results["reference_raw"], alpha=alpha)
-        c_o1, c_o2 = st.columns(2)
-        with c_o1:
-            st.image(blend, caption="Alpha Blend (Aligned Overlay)", use_container_width=True)
-        with c_o2:
-            st.image(false_col, caption="False Color Alignment Map (Red: Ref, Cyan: Warped)", use_container_width=True)
-
-    with tabs[2]:
-        st.subheader("Drag the divider — Before vs After alignment")
-        if results["homography"] is None:
+        st.subheader("Drag the divider — raw overlay vs registered result")
+        if not ok:
             st.warning("No homography estimated — nothing to compare.")
         else:
-            ref = results["reference_raw"]
-            src = results["source_raw"]
+            ref, src = results["reference_raw"], results["source_raw"]
             rh, rw = ref.shape[:2]
-
             src_resized = cv2.resize(src, (rw, rh), interpolation=cv2.INTER_LINEAR)
             before_blend, _ = create_blended_overlay(src_resized, ref, alpha=0.5)
             after_blend, _ = create_blended_overlay(results["warped_source"], ref, alpha=0.5)
-
-            before_u8 = (np.clip(before_blend, 0, 1) * 255).astype(np.uint8)
-            after_u8 = (np.clip(after_blend, 0, 1) * 255).astype(np.uint8)
-
-            render_before_after_slider(before_u8, after_u8)
-            st.caption("Left half shows the raw source overlaid on the reference. Right half shows the LunarLens-registered result. Drag the ⇄ handle to sweep between them.")
-
-    with tabs[3]:
-        st.subheader("Algorithm Metadata")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("**Estimated Homography Transformation Matrix (H)**")
-            if results["homography"] is not None:
-                st.code(np.array2string(results["homography"], precision=6, suppress_small=True))
-        with c2:
-            if "dinov2_similarity" in report:
-                st.markdown(f"**DINOv2 Cross-Modal Semantic Similarity:** `{report['dinov2_similarity']:.3f}`")
-            st.markdown(f"**Mean Reprojection Error:** `{report.get('mean_error', 0):.4f} px`")
-            st.markdown(f"**Grid Uniformity Coverage:** `{report.get('distribution_coverage', 0)*100:.1f}%`")
-            if enable_mc_dropout:
-                st.markdown(f"**High Confidence Tie-Points:** `{report.get('high_confidence_count', 0)}`")
-
-    if enable_hierarchical and "hierarchical_stages" in report:
-        with tabs[4]:
-            st.subheader("3-Stage Coarse-to-Fine Progression")
-            st.markdown("Shows how accuracy improves as resolution increases.")
-            stages = report["hierarchical_stages"]
-            for s in stages:
-                st.markdown(f"**{s['name']} Stage ({s['resolution']})**: {s['num_inliers']} inliers | RMSE: `{s['rmse']:.3f} px`")
-
-
-# ── MAIN TITLE ──────────────────────────────────────────────────────────
-st.title("🛰️ LunarLens: Multi-Modal Registration")
-st.markdown("<div class='hero-text'>Physics-grounded, sub-pixel accurate image correspondence solving illumination, scale, and viewpoint variation for Chandrayaan-2.</div>", unsafe_allow_html=True)
-
-# ── MODE 1: QUICK DEMO ──────────────────────────────────────────────────
-if "Quick Demo" in selected_mode:
-    st.markdown("""
-    <div class="sensor-card">
-        <b>Quick Demo: OHRC (0.25m) ➔ Lunar Basemap</b><br>
-        Automatically aligns a high-resolution optical image to a global reference grid.
-    </div>
-    """, unsafe_allow_html=True)
-    
-    src_path = "data/real/real_isro_ohrc_patch_source.png"
-    ref_path = "data/real/real_isro_ohrc_patch_reference.png"
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        st.image(load_image(src_path), caption="Source: OHRC (Moving)", use_container_width=True)
-    with col2:
-        st.image(load_image(ref_path), caption="Reference: Lunar Basemap (Fixed)", use_container_width=True)
-
-    if st.button("🚀 Run Registration Engine", type="primary"):
-        with st.spinner("Executing Multi-Modal Registration Pipeline (DINOv2 Semantic Extraction + LightGlue Dense Matching + RANSAC Verification)..."):
-            results = safe_run_pipeline(
-                src_path, ref_path,
-                clahe_clip=clahe_clip,
-                ransac_thresh=ransac_thresh,
-                enable_mc_dropout=enable_mc_dropout,
-                enable_hierarchical=enable_hierarchical
+            render_before_after_slider(
+                (np.clip(before_blend, 0, 1) * 255).astype(np.uint8),
+                (np.clip(after_blend, 0, 1) * 255).astype(np.uint8),
             )
-        if results is not None:
-            render_scorecard_and_tabs(results)
+            st.caption("Left: source naively laid over the reference (misaligned). Right: source warped through the estimated homography. Sweep the ⇄ handle.")
+
+    # ── Overlay ─────────────────────────────────────────────────────
+    with tabs[2]:
+        st.subheader("Co-registered blend")
+        alpha = st.slider("Source layer opacity", 0.0, 1.0, 0.5, 0.05, key=f"alpha_{key}")
+        blend, false_col = create_blended_overlay(results["warped_source"], results["reference_raw"], alpha=alpha)
+        o1, o2 = st.columns(2)
+        o1.image(blend, caption="Alpha blend (aligned overlay)", width="stretch")
+        o2.image(false_col, caption="False-colour alignment map — red: reference, cyan: warped source. Grey = aligned.", width="stretch")
+
+    # ── AI Insights ─────────────────────────────────────────────────
+    with tabs[3]:
+        st.subheader("What the models saw")
+        sim_map = results["match_result"].get("dinov2_similarity_map")
+        a1, a2 = st.columns([3, 2], gap="large")
+        with a1:
+            if sim_map is not None:
+                st.image(similarity_heatmap(sim_map, results["source_raw"]),
+                         caption=f"DINOv2 ViT-S/14 cross-modal similarity — bright = regions the foundation model recognises in the reference regardless of lighting. Global score {report.get('dinov2_similarity', 0):.3f}.",
+                         width="stretch")
+            else:
+                st.info("DINOv2 similarity map not available for this run.")
+        with a2:
+            st.markdown("**Why this matters for ISRO's brief**")
+            st.markdown(
+                "- **Sun-angle invariance** — DINOv2 embeds crater *shape*, not shading, so morning and noon passes still correspond.\n"
+                "- **Scale invariance** — SuperPoint keypoints + optional 256→512→1024 coarse-to-fine bridge OHRC ↔ TMC ↔ IIRS resolutions.\n"
+                "- **Uniform tie-points** — the 4×4 grid check below flags clustered matches that would bias a global transform.\n"
+                "- **Calibrated confidence** — MC Dropout perturbs descriptors 10× and keeps only tie-points that survive every pass."
+            )
+        b1, b2 = st.columns([3, 2], gap="large")
+        unc = results.get("uncertainty_result") or {}
+        conf = unc.get("per_point_confidence")
+        with b1:
+            if conf is not None and len(conf) > 0:
+                confidence_histogram(np.asarray(conf))
+            else:
+                st.caption("Enable **MC Dropout** in the sidebar to see per-tie-point confidence.")
+        with b2:
+            grid = (results["verify_result"].get("distribution") or {}).get("grid")
+            if grid is not None:
+                tiepoint_grid(np.asarray(grid))
+            else:
+                st.caption("Tie-point distribution grid unavailable (no inliers).")
+
+    # ── Details ─────────────────────────────────────────────────────
+    with tabs[4]:
+        d1, d2 = st.columns([1, 1], gap="large")
+        with d1:
+            st.markdown("**Estimated homography H (source → reference)**")
+            if results["homography"] is not None:
+                st.code(np.array2string(results["homography"], precision=6, suppress_small=True), language="text")
+            else:
+                st.code("— no homography —", language="text")
+            st.markdown("**Run configuration**")
+            st.table({
+                "Setting": ["Device", "Model size", "DINOv2", "Max keypoints", "MC passes", "Max image size"],
+                "Value": [str(DEVICE), MODEL_SIZE, CFG["dinov2_variant"], str(CFG["max_keypoints"]), str(CFG["mc_dropout_passes"]), f"{CFG['max_image_size']} px"],
+            })
+        with d2:
+            st.markdown("**Metrics**")
+            rows = {
+                "RMSE (px)": f"{rmse:.4f}" if np.isfinite(rmse) else "—",
+                "Mean reprojection error (px)": f"{report.get('mean_error', float('inf')):.4f}" if np.isfinite(report.get('mean_error', float('inf'))) else "—",
+                "Median reprojection error (px)": f"{report.get('median_error', float('inf')):.4f}" if np.isfinite(report.get('median_error', float('inf'))) else "—",
+                "Max reprojection error (px)": f"{report.get('max_error', float('inf')):.4f}" if np.isfinite(report.get('max_error', float('inf'))) else "—",
+                "Inliers / candidates": f"{n_in} / {n_tot}",
+                "Grid coverage (4×4)": f"{report.get('distribution_coverage', 0)*100:.1f}%  ({'uniform' if report.get('distribution_uniform') else 'clustered'})",
+                "Keypoints detected (src / ref)": f"{report.get('source_keypoints_detected', 0)} / {report.get('reference_keypoints_detected', 0)}",
+                "DINOv2 global similarity": f"{report.get('dinov2_similarity', 0):.3f}",
+            }
+            if has_mc:
+                rows["MC high / low confidence tie-points"] = f"{report.get('high_confidence_count', 0)} / {report.get('low_confidence_count', 0)}"
+            st.table({"Metric": list(rows.keys()), "Value": list(rows.values())})
+
+            export = {k: v for k, v in report.items() if k != "hierarchical_stages"}
+            export["homography"] = results["homography"]
+            export["hierarchical_stages"] = [{k: v for k, v in s.items()} for s in stages]
+            st.download_button(
+                "⬇️ Download evaluation report (JSON)",
+                data=json.dumps(export, default=_jsonable, indent=2),
+                file_name=f"lunarlens_report_{key}.json", mime="application/json", key=f"dl_{key}",
+            )
+
+    # ── Coarse-to-Fine ──────────────────────────────────────────────
+    if stages:
+        with tabs[5]:
+            st.subheader("Hierarchical coarse-to-fine progression")
+            st.caption("Each stage pre-warps the source with the previous estimate and refines at higher resolution — this is how a 0.25 m OHRC tile finds itself inside an 80 m IIRS scene.")
+            st.table({
+                "Stage": [f"{s['name']} ({s['resolution']})" for s in stages],
+                "Candidates": [s["num_matches"] for s in stages],
+                "Inliers": [s["num_inliers"] for s in stages],
+                "Stage RMSE (px)": [f"{s['rmse']:.3f}" if np.isfinite(s["rmse"]) else "—" for s in stages],
+            })
 
 
-# ── MODE 2: 3-SENSOR FUSION ─────────────────────────────────────────────
-elif "3-Sensor" in selected_mode:
-    st.markdown("""
-    <div class="sensor-card">
-        <b>🛰️ 3-Sensor Unified Multi-Layer GIS Fusion Stack</b><br>
-        Co-registers all 3 Chandrayaan-2 instruments (<b>OHRC 0.25m</b> + <b>TMC-2 5m</b> + <b>IIRS 80m</b>) to a common lunar reference grid, enabling multi-sensor science overlays.
+# ═══════════════════════════════════════════════════════════════════════════
+# SIDEBAR
+# ═══════════════════════════════════════════════════════════════════════════
+with st.sidebar:
+    if os.path.exists("assets/sih_logo_clean.png"):
+        st.image("assets/sih_logo_clean.png", width="stretch")
+    st.markdown("### Mission")
+    st.markdown("**LunarLens** · Team submission for SIH 2026 — Space Technology.<br>"
+                "<span class='ll-note'>Problem statement by ISRO / SAC: multi-modal, Sun-angle & scale-invariant image correspondence for Chandrayaan-2 (OHRC · TMC-2 · IIRS).</span>",
+                unsafe_allow_html=True)
+    st.markdown("---")
+
+    st.markdown("### Mode")
+    selected_mode = st.radio(
+        "Select mode", ["🚀 Quick Demo", "🔬 3-Sensor Fusion", "📁 Register Any Pair"],
+        captions=["One click, bundled pair", "OHRC + TMC-2 + IIRS → one grid", "Upload your own or pick an example"],
+        label_visibility="collapsed",
+    )
+    st.markdown("---")
+
+    st.markdown("### Algorithm tuning")
+    clahe_clip = st.slider("CLAHE clip limit", 1.0, 6.0, 3.0, 0.5,
+                           help="Strength of local contrast normalisation. Higher flattens harsher shadows (raise for extreme Sun-angle differences).")
+    ransac_thresh = st.slider("RANSAC inlier threshold (px)", 0.5, 8.0, 3.0, 0.5,
+                              help="Max reprojection error for a match to count as an inlier. Lower = stricter geometry, fewer but tighter tie-points.")
+    st.markdown("### Advanced models")
+    enable_mc_dropout = st.checkbox("MC Dropout uncertainty", value=True,
+                                    help=f"{CFG['mc_dropout_passes']} stochastic descriptor passes → per-tie-point confidence.")
+    enable_hierarchical = st.checkbox("Hierarchical coarse-to-fine", value=False,
+                                      help="3-stage 256 → 512 → 1024 px matching. Recommended for large scale or viewpoint gaps.")
+    st.markdown("---")
+    st.markdown(f"<div class='ll-chip'>Engine <b>{DEVICE}</b></div><div style='height:6px'></div>"
+                f"<div class='ll-chip'>Model <b>{MODEL_SIZE}</b></div><div style='height:6px'></div>"
+                f"<div class='ll-chip'>DINOv2 <b>{CFG['dinov2_variant'].replace('dinov2_', '')}</b></div>",
+                unsafe_allow_html=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# HERO
+# ═══════════════════════════════════════════════════════════════════════════
+st.markdown(f"""
+<div class="ll-hero">
+  <div>
+    <div class="ll-kicker">Smart India Hackathon 2026 · Space Technology · Problem statement by ISRO / SAC</div>
+    <div class="ll-title">🛰️ <span>LunarLens</span></div>
+    <div class="ll-sub">Sub-pixel image correspondence for Chandrayaan-2 that holds up across Sun angle, scale and viewpoint —
+    aligning OHRC (0.25 m), TMC-2 (5 m) and IIRS (80 m) products onto one lunar reference grid.</div>
+    <div class="ll-badges">
+      <span class="ll-badge">DINOv2 cross-modal embeddings</span>
+      <span class="ll-badge">SuperPoint + LightGlue</span>
+      <span class="ll-badge">RANSAC geometric verification</span>
+      <span class="ll-badge">MC-Dropout uncertainty</span>
+      <span class="ll-badge">Coarse-to-fine 256→1024 px</span>
+      <span class="ll-badge target">Target RMSE &lt; 0.5 px</span>
     </div>
-    """, unsafe_allow_html=True)
+  </div>
+  <div class="ll-chips">
+    <div class="ll-chip">Engine <b>{DEVICE}</b></div>
+    <div class="ll-chip">Profile <b>{MODEL_SIZE}</b></div>
+    <div class="ll-chip">Keypoints <b>{CFG['max_keypoints']}</b></div>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
-    st.markdown("**Reference Basemap (Fixed Target):**")
-    st.image(load_image(paths["basemap"]), caption="Lunar Reference Basemap — All 3 sensors will be aligned to this", use_container_width=True)
 
-    st.markdown("**Source Images (Moving) — 3 Chandrayaan-2 Sensors:**")
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.image(load_image(paths["ohrc"]), caption="1. OHRC (0.25m)", use_container_width=True)
-    with c2:
-        st.image(load_image(paths["tmc2"]), caption="2. TMC-2 (5.0m)", use_container_width=True)
-    with c3:
-        st.image(load_image(paths["iirs"]), caption="3. IIRS (80m)", use_container_width=True)
+# ═══════════════════════════════════════════════════════════════════════════
+# MODE 1 — QUICK DEMO
+# ═══════════════════════════════════════════════════════════════════════════
+REAL_QUICK_PAIR = ("data/real/real_isro_ohrc_patch_source.png", "data/real/real_isro_ohrc_patch_reference.png")
 
-    if st.button("🚀 Execute 3-Sensor Co-Registration Stack", type="primary"):
-        with st.spinner("Co-registering OHRC, TMC-2, and IIRS into common coordinate system..."):
-            ref_img = load_image(paths["basemap"])
+if "Quick Demo" in selected_mode:
+    if all(os.path.exists(p) for p in REAL_QUICK_PAIR):
+        q_src, q_ref = REAL_QUICK_PAIR
+        q_label = "Chandrayaan-2 OHRC patch (0.25 m)"
+        q_desc = "A real OHRC tile from ISRO PRADAN registered to a rotated, rescaled reference view."
+    else:
+        q_src, q_ref = DATA["demo_src"], DATA["demo_ref"]
+        q_label = "Synthetic lunar pair"
+        q_desc = ("Procedurally generated crater field with a 18.5° rotation, 0.88× scale, 35/−20 px shift, "
+                  "projective tilt and a 45° Sun-azimuth illumination change between the two views.")
 
-            res_ohrc = safe_run_pipeline(load_image(paths["ohrc"]), ref_img,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
-                                   enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
-            res_tmc = safe_run_pipeline(load_image(paths["tmc2"]), ref_img,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
-                                   enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
-            res_iirs = safe_run_pipeline(load_image(paths["iirs"]), ref_img,
-                                   clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
-                                   enable_mc_dropout=False, enable_hierarchical=enable_hierarchical)
+    card("🚀", f"Quick Demo — {q_label}", q_desc + " Press <b>Run</b> to align the moving image onto the fixed reference and score it against ISRO's metrics.")
 
-            if res_ohrc is not None and res_tmc is not None and res_iirs is not None:
-                st.session_state["mode2_results"] = {
-                    "ref_img": ref_img,
-                    "res_ohrc": res_ohrc,
-                    "res_tmc": res_tmc,
-                    "res_iirs": res_iirs,
-                }
-                st.success("✅ All 3 sensors co-registered with sub-pixel alignment!")
+    c1, c2 = st.columns(2, gap="medium")
+    c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
+    c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
 
-    # Render results from session_state (persists across checkbox re-runs)
-    if "mode2_results" in st.session_state:
-        m2 = st.session_state["mode2_results"]
-        ref_img = m2["ref_img"]
-        res_ohrc = m2["res_ohrc"]
-        res_tmc = m2["res_tmc"]
-        res_iirs = m2["res_iirs"]
+    if st.button("🚀 Run Registration Engine", type="primary", key="run_m1"):
+        run_and_store("m1", q_src, q_ref, q_label)
+    show_stored("m1")
 
-        st.header("🗺️ Interactive Multi-Layer GIS Fusion Inspector")
-        st.markdown("Toggle sensor layers to see how minerals (IIRS) and 3D terrain (TMC) overlay on high-res boulders (OHRC):")
 
-        layer_ohrc = st.checkbox("Layer 1: High-Resolution Optical Base (OHRC 0.25m)", value=True, key="layer_ohrc")
-        layer_tmc = st.checkbox("Layer 2: Stereo Terrain Context (TMC-2 5m)", value=True, key="layer_tmc")
-        layer_iirs = st.checkbox("Layer 3: Mineral & Water-Ice Spectrometry (IIRS 80m)", value=True, key="layer_iirs")
+# ═══════════════════════════════════════════════════════════════════════════
+# MODE 2 — 3-SENSOR FUSION
+# ═══════════════════════════════════════════════════════════════════════════
+elif "3-Sensor" in selected_mode:
+    card("🔬", "3-Sensor Multi-Layer Fusion",
+         "Co-registers simulated products of all three Chandrayaan-2 imagers — <b>OHRC 0.25 m</b> panchromatic, "
+         "<b>TMC-2 5 m</b> stereo terrain and <b>IIRS 80 m</b> hyperspectral mineral bands — onto one lunar basemap, "
+         "then lets you toggle the layers of the fused GIS product.")
 
-        # Composite construction
-        composite = np.zeros((*ref_img.shape[:2], 3), dtype=np.float32)
-        base_gray = res_ohrc["warped_source"] if layer_ohrc else ref_img.astype(np.float32)/255.0
-        if len(base_gray.shape) == 2:
-            composite = cv2.cvtColor(base_gray, cv2.COLOR_GRAY2RGB)
+    st.markdown("**Reference basemap (fixed target)**")
+    st.image(load_image(DATA["basemap"]), caption="Lunar reference basemap — every sensor is aligned onto this grid", width="stretch")
 
-        if layer_tmc and res_tmc["homography"] is not None:
-            tmc_warped = warp_image(load_image(paths["tmc2"]), res_tmc["homography"], ref_img.shape)
-            composite = cv2.addWeighted(composite, 0.6, tmc_warped.astype(np.float32)/255.0, 0.4, 0)
+    st.markdown("**Source products (moving)**")
+    s1, s2, s3 = st.columns(3, gap="medium")
+    s1.image(load_image(DATA["ohrc"]), caption="OHRC · 0.25 m · panchromatic", width="stretch")
+    s2.image(load_image(DATA["tmc2"]), caption="TMC-2 · 5 m · stereo RGB", width="stretch")
+    s3.image(load_image(DATA["iirs"]), caption="IIRS · 80 m · mineral false-colour", width="stretch")
 
-        if layer_iirs and res_iirs["homography"] is not None:
-            iirs_warped = warp_image(load_image(paths["iirs"]), res_iirs["homography"], ref_img.shape)
-            mineral_layer = iirs_warped.astype(np.float32) / 255.0
-            composite = np.clip(composite * 0.5 + mineral_layer * 0.7, 0, 1)
+    if st.button("🚀 Execute 3-Sensor Co-Registration", type="primary", key="run_m2"):
+        settings = {**current_settings(), "enable_mc_dropout": False}
+        ref_img = load_image(DATA["basemap"])
+        out = {}
+        with st.status("🛰️ Co-registering three sensors…", expanded=True) as status:
+            for name, k in (("OHRC", "ohrc"), ("TMC-2", "tmc2"), ("IIRS", "iirs")):
+                status.update(label=f"🛰️ Registering {name} → basemap…")
+                try:
+                    r = pipeline.run(load_image(DATA[k]), ref_img, save_visuals=False, **settings)
+                except Exception as e:  # noqa: BLE001
+                    status.update(label=f"❌ {name} failed", state="error")
+                    st.error(f"⚠️ {name} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
+                    out = None
+                    break
+                rep = r["report"]
+                st.write(f"✅ **{name}** — {rep['inlier_match_count']} tie-points, RMSE {rep['rmse']:.3f} px, {rep['elapsed_time_sec']:.1f} s")
+                out[k] = r
+            if out is not None:
+                worst = max(out[k]["report"]["rmse"] for k in out)
+                status.update(label=f"✅ All three sensors co-registered — worst-case RMSE {worst:.3f} px", state="complete", expanded=False)
+                st.session_state["m2_results"] = {"ref_img": ref_img, "res": out, "settings": settings}
+            else:
+                st.session_state.pop("m2_results", None)
 
-        st.image(composite, caption="Unified 3-Sensor Chandrayaan-2 Co-Registered Product", use_container_width=True)
+    if "m2_results" in st.session_state:
+        m2 = st.session_state["m2_results"]
+        if m2["settings"] != {**current_settings(), "enable_mc_dropout": False}:
+            st.info("⚙️ Sidebar settings changed since this run — press **Execute** again to apply them.")
+        ref_img, res = m2["ref_img"], m2["res"]
 
         st.markdown("---")
-        st.subheader("📊 Multi-Sensor Accuracy Matrix")
-        st.table({
-            "Sensor Instrument": ["OHRC (0.25m)", "TMC-2 (5.0m)", "IIRS (80m)"],
-            "RMSE Accuracy": [f"{res_ohrc['report']['rmse']:.4f} px", f"{res_tmc['report']['rmse']:.4f} px", f"{res_iirs['report']['rmse']:.4f} px"],
-            "Inlier Match Count": [res_ohrc['report']['inlier_match_count'], res_tmc['report']['inlier_match_count'], res_iirs['report']['inlier_match_count']],
-            "Inlier Ratio": [f"{res_ohrc['report']['inlier_ratio']*100:.1f}%", f"{res_tmc['report']['inlier_ratio']*100:.1f}%", f"{res_iirs['report']['inlier_ratio']*100:.1f}%"]
-        })
+        st.header("🗺️ Fused multi-sensor product")
+        st.caption("Toggle layers to see IIRS mineral signatures and TMC-2 terrain context land on the OHRC high-resolution base — all in one coordinate system.")
+        l1, l2, l3 = st.columns(3)
+        layer_ohrc = l1.checkbox("OHRC optical base (0.25 m)", value=True, key="layer_ohrc")
+        layer_tmc = l2.checkbox("TMC-2 terrain context (5 m)", value=True, key="layer_tmc")
+        layer_iirs = l3.checkbox("IIRS mineral / water-ice bands (80 m)", value=True, key="layer_iirs")
+
+        base_gray = res["ohrc"]["warped_source"] if layer_ohrc else ref_img.astype(np.float32) / 255.0
+        composite = cv2.cvtColor(base_gray.astype(np.float32), cv2.COLOR_GRAY2RGB) if base_gray.ndim == 2 else base_gray.astype(np.float32)
+        if layer_tmc and res["tmc2"]["homography"] is not None:
+            tmc_w = warp_image(load_image(DATA["tmc2"]), res["tmc2"]["homography"], ref_img.shape)
+            composite = cv2.addWeighted(composite, 0.6, tmc_w.astype(np.float32) / 255.0, 0.4, 0)
+        if layer_iirs and res["iirs"]["homography"] is not None:
+            iirs_w = warp_image(load_image(DATA["iirs"]), res["iirs"]["homography"], ref_img.shape)
+            composite = np.clip(composite * 0.5 + iirs_w.astype(np.float32) / 255.0 * 0.7, 0, 1)
+
+        v1, v2 = st.columns([3, 2], gap="large")
+        v1.image(composite, caption="Unified Chandrayaan-2 co-registered product", width="stretch")
+        with v2:
+            st.subheader("Per-sensor accuracy")
+            st.table({
+                "Sensor": ["OHRC (0.25 m)", "TMC-2 (5 m)", "IIRS (80 m)"],
+                "RMSE (px)": [f"{res[k]['report']['rmse']:.3f}" for k in ("ohrc", "tmc2", "iirs")],
+                "Inliers": [res[k]["report"]["inlier_match_count"] for k in ("ohrc", "tmc2", "iirs")],
+                "Ratio": [f"{res[k]['report']['inlier_ratio']*100:.0f}%" for k in ("ohrc", "tmc2", "iirs")],
+                "Coverage": [f"{res[k]['report']['distribution_coverage']*100:.0f}%" for k in ("ohrc", "tmc2", "iirs")],
+            })
+            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (ISRO's uniform-distribution criterion).")
+
+        with st.expander("🔎 Inspect a single sensor's full deliverables"):
+            pick = st.radio("Sensor", ["OHRC", "TMC-2", "IIRS"], horizontal=True, key="m2_pick", label_visibility="collapsed")
+            render_results(res[{"OHRC": "ohrc", "TMC-2": "tmc2", "IIRS": "iirs"}[pick]], f"m2_{pick}")
 
 
-# ── MODE 3: CUSTOM UPLOAD ───────────────────────────────────────────────
+# ═══════════════════════════════════════════════════════════════════════════
+# MODE 3 — REGISTER ANY PAIR
+# ═══════════════════════════════════════════════════════════════════════════
 else:
     EXAMPLE_PAIRS = [
-        {
-            "name": "OHRC → Basemap (Real ISRO Patch)",
-            "src": "data/real/real_isro_ohrc_patch_source.png",
-            "ref": "data/real/real_isro_ohrc_patch_reference.png",
-            "desc": "Real Chandrayaan-2 OHRC 0.25 m patch aligned to a lunar reference.",
-        },
-        {
-            "name": "Tycho Crater — Sun Angle Change",
-            "src": "data/real/real_lunar_tycho_morning.jpg",
-            "ref": "data/real/real_lunar_tycho_noon.jpg",
-            "desc": "Same crater, morning vs noon — classic illumination-invariance test.",
-        },
-        {
-            "name": "Tycho — Moving vs Fixed",
-            "src": "data/real/real_tycho_source_moving.png",
-            "ref": "data/real/real_tycho_reference_fixed.png",
-            "desc": "Preset Tycho source/reference pair with known geometric offset.",
-        },
-        {
-            "name": "Full ISRO Pair 6",
-            "src": "data/real/pair6_full_isro_source.png",
-            "ref": "data/real/pair6_full_isro_reference.png",
-            "desc": "Full-strip ISRO test pair used during pipeline validation.",
-        },
+        {"name": "OHRC patch → reference (real ISRO)", "badge": "Real", "src": "data/real/real_isro_ohrc_patch_source.png",
+         "ref": "data/real/real_isro_ohrc_patch_reference.png", "desc": "Chandrayaan-2 OHRC 0.25 m tile from PRADAN."},
+        {"name": "Tycho — moving vs fixed (real)", "badge": "Real", "src": "data/real/real_tycho_source_moving.png",
+         "ref": "data/real/real_tycho_reference_fixed.png", "desc": "Lunar Orbiter Tycho crater with a known geometric offset."},
+        {"name": "Synthetic crater field — Sun-angle + viewpoint change", "badge": "Synthetic", "src": DATA["demo_src"],
+         "ref": DATA["demo_ref"], "desc": "18.5° rotation, 0.88× scale, projective tilt, 45° illumination shift."},
+        {"name": "OHRC (0.25 m) → basemap", "badge": "Synthetic", "src": DATA["ohrc"], "ref": DATA["basemap"],
+         "desc": "Boulder-rich high-res tile onto the coarse reference."},
+        {"name": "TMC-2 (5 m) → basemap", "badge": "Synthetic", "src": DATA["tmc2"], "ref": DATA["basemap"],
+         "desc": "Stereo RGB terrain product — a colour-to-grey cross-modal pair."},
+        {"name": "IIRS (80 m) → basemap", "badge": "Synthetic", "src": DATA["iirs"], "ref": DATA["basemap"],
+         "desc": "Hyperspectral false-colour mineral map — the hardest modality gap."},
     ]
+    EXAMPLE_PAIRS = [p for p in EXAMPLE_PAIRS if os.path.exists(p["src"]) and os.path.exists(p["ref"])]
 
-    st.subheader("📁 Register Any Image Pair")
-    st.markdown(
-        "Upload your own moving/reference pair, or pick a pre-loaded real "
-        "Chandrayaan-2 / lunar pair to see the pipeline run end-to-end."
-    )
+    card("📁", "Register Any Pair",
+         "Upload a <b>moving</b> image and a <b>fixed</b> reference — any lunar imagery, any sensor, any lighting — "
+         "or pick a bundled example. The same pipeline runs either way and returns the full ISRO scorecard.")
 
-    with st.expander("💡 No images handy? Pick one of these real lunar pairs", expanded=False):
-        n_per_row = 2
-        for i in range(0, len(EXAMPLE_PAIRS), n_per_row):
-            cols = st.columns(n_per_row)
-            for j, pair in enumerate(EXAMPLE_PAIRS[i:i + n_per_row]):
+    with st.expander("💡 No images handy? Pick a bundled pair", expanded=False):
+        for i in range(0, len(EXAMPLE_PAIRS), 3):
+            cols = st.columns(3, gap="medium")
+            for j, pair in enumerate(EXAMPLE_PAIRS[i:i + 3]):
                 with cols[j]:
-                    if os.path.exists(pair["src"]):
-                        st.image(pair["src"], caption=pair["name"], use_container_width=True)
+                    st.image(pair["src"], caption=f"{pair['badge']} · {pair['name']}", width="stretch")
                     st.caption(pair["desc"])
-                    if st.button(f"Use “{pair['name']}” →", key=f"ex_{i + j}"):
-                        st.session_state["mode3_selected_pair"] = pair
-                        st.session_state.pop("mode3_results", None)
+                    if st.button("Use this pair →", key=f"ex_{i + j}", width="stretch"):
+                        st.session_state["m3_pair"] = pair
+                        st.session_state.pop("m3_results", None)
                         st.rerun()
 
-    st.markdown("### Or upload your own")
-    col_u1, col_u2 = st.columns(2)
-    with col_u1:
-        u_src = st.file_uploader("Moving Source Image", type=["png", "jpg", "tif", "tiff", "jpeg"], key="u_src")
-    with col_u2:
-        u_ref = st.file_uploader("Fixed Reference Basemap", type=["png", "jpg", "tif", "tiff", "jpeg"], key="u_ref")
+    st.markdown("**Or upload your own**")
+    u1, u2 = st.columns(2, gap="medium")
+    u_src = u1.file_uploader("Moving source image", type=["png", "jpg", "jpeg", "tif", "tiff"], key="u_src")
+    u_ref = u2.file_uploader("Fixed reference image", type=["png", "jpg", "jpeg", "tif", "tiff"], key="u_ref")
 
-    # Priority: uploads > example
     src_img = ref_img = None
-    active_label = None
+    active_label = source_id = None
 
     if u_src and u_ref:
         try:
-            raw_src = np.array(Image.open(u_src))
-            raw_ref = np.array(Image.open(u_ref))
-            src_img, src_warnings = prep_upload(raw_src, label="Source")
-            ref_img, ref_warnings = prep_upload(raw_ref, label="Reference")
-            for w in src_warnings + ref_warnings:
+            src_img, w_src = prep_upload(np.array(Image.open(u_src)), label="Source")
+            ref_img, w_ref = prep_upload(np.array(Image.open(u_ref)), label="Reference")
+            for w in w_src + w_ref:
                 st.warning(w)
-            active_label = "Uploaded pair"
-            # Aspect ratio sanity check
             sh, sw = src_img.shape[:2]
             rh, rw = ref_img.shape[:2]
-            ar_src, ar_ref = sw / sh, rw / rh
-            if max(ar_src, ar_ref) / min(ar_src, ar_ref) > 2.0:
-                st.warning(
-                    f"Source aspect ratio ({ar_src:.2f}) and reference aspect ratio ({ar_ref:.2f}) "
-                    f"differ significantly — matches may cluster or fail."
-                )
+            ar_s, ar_r = sw / sh, rw / rh
+            if max(ar_s, ar_r) / min(ar_s, ar_r) > 2.0:
+                st.warning(f"Aspect ratios differ a lot (source {ar_s:.2f} vs reference {ar_r:.2f}) — matches may cluster or fail.")
+            active_label = f"{u_src.name} → {u_ref.name}"
+            source_id = ("upload", u_src.name, u_src.size, u_ref.name, u_ref.size)
+        except Image.DecompressionBombError:
+            st.error("⚠️ That image is too large to decode safely (over 60 megapixels). Please downscale it first.")
         except ValueError as e:
             st.error(f"⚠️ {e}")
-        except Exception as e:
-            st.error(f"⚠️ Could not read uploaded images: `{type(e).__name__}: {e}`")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"⚠️ Could not read the uploaded images: `{type(e).__name__}: {e}`")
 
-    elif "mode3_selected_pair" in st.session_state:
-        pair = st.session_state["mode3_selected_pair"]
-        st.info(f"📌 Loaded example: **{pair['name']}** — {pair['desc']}")
-        if st.button("↻ Clear selection"):
-            st.session_state.pop("mode3_selected_pair", None)
-            st.session_state.pop("mode3_results", None)
-            st.rerun()
-        src_img = load_image(pair["src"])
-        ref_img = load_image(pair["ref"])
-        active_label = pair["name"]
+    elif "m3_pair" in st.session_state:
+        pair = st.session_state["m3_pair"]
+        if os.path.exists(pair["src"]) and os.path.exists(pair["ref"]):
+            st.info(f"📌 Loaded example: **{pair['name']}** — {pair['desc']}")
+            if st.button("↻ Clear selection", key="m3_clear"):
+                st.session_state.pop("m3_pair", None)
+                st.session_state.pop("m3_results", None)
+                st.rerun()
+            src_img, ref_img = load_image(pair["src"]), load_image(pair["ref"])
+            active_label = pair["name"]
+            source_id = ("example", pair["name"])
+        else:
+            st.session_state.pop("m3_pair", None)
 
     if src_img is not None and ref_img is not None:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.image(src_img, caption=f"Source ({active_label})", use_container_width=True)
-        with c2:
-            st.image(ref_img, caption=f"Reference ({active_label})", use_container_width=True)
+        p1, p2 = st.columns(2, gap="medium")
+        p1.image(src_img, caption=f"Source — {active_label}", width="stretch")
+        p2.image(ref_img, caption="Reference", width="stretch")
+        if st.button("🚀 Register These Images", type="primary", key="run_m3"):
+            run_and_store("m3", src_img, ref_img, active_label, source_id=source_id)
+        show_stored("m3", source_id=source_id)
+    else:
+        st.markdown("<p class='ll-note'>Drop two images above, or open the bundled-pairs panel.</p>", unsafe_allow_html=True)
 
-        if st.button("🚀 Register These Images", type="primary"):
-            with st.spinner("Processing..."):
-                results = safe_run_pipeline(
-                    src_img, ref_img,
-                    clahe_clip=clahe_clip, ransac_thresh=ransac_thresh,
-                    enable_mc_dropout=enable_mc_dropout,
-                    enable_hierarchical=enable_hierarchical
-                )
-            if results is not None:
-                render_scorecard_and_tabs(results)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# FOOTER
+# ═══════════════════════════════════════════════════════════════════════════
+st.markdown(
+    "<div class='ll-footer'><span>Team LunarLens · Smart India Hackathon 2026 · Space Technology</span>"
+    "<span>DINOv2 (Apache-2.0) · SuperPoint (MIT) · LightGlue (Apache-2.0) · OpenCV (Apache-2.0) — no cloud calls, runs fully offline</span></div>",
+    unsafe_allow_html=True,
+)

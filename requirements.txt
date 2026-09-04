@@ -6,8 +6,9 @@ torchvision>=0.15.0
 opencv-python>=4.8.0
 kornia>=0.7.0
 
-# LightGlue (SuperPoint + LightGlue matcher)
-lightglue @ git+https://github.com/cvg/LightGlue.git
+# LightGlue (SuperPoint + LightGlue matcher) — pinned to a commit so a
+# `pip install` on the VPS can't silently pull different code than we tested.
+lightglue @ git+https://github.com/cvg/LightGlue.git@eb42fee2d71449efb0aa5c10549752b5d75384d8
 
 # Image Processing
 numpy>=1.24.0

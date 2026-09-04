@@ -51,6 +51,7 @@ class LunarRegistrationPipeline:
         ransac_thresh: float = None,
         enable_mc_dropout: bool = True,
         enable_hierarchical: bool = False,
+        progress_callback=None,
     ) -> dict:
         """
         Execute full registration on source & reference pair.
@@ -64,6 +65,8 @@ class LunarRegistrationPipeline:
             ransac_thresh: RANSAC reprojection threshold in pixels (from sidebar slider)
             enable_mc_dropout: Whether to run MC Dropout uncertainty estimation
             enable_hierarchical: Whether to use hierarchical coarse-to-fine matching
+            progress_callback: Optional callable(step_idx, total_steps, message)
+                invoked as each of the 6 stages begins (drives UI progress)
 
         Returns:
             dict containing report, homography, warped_source, blend_overlay,
@@ -74,8 +77,16 @@ class LunarRegistrationPipeline:
         print("  🛰️ EXECUTING CHANDRAYAAN-2 REGISTRATION PIPELINE")
         print("=" * 60)
 
+        def _step(i, msg):
+            print(f"[{i}/6] {msg}")
+            if progress_callback is not None:
+                try:
+                    progress_callback(i, 6, msg)
+                except Exception:
+                    pass  # UI progress must never break the pipeline
+
         # ── 1. Data Ingestion ──────────────────────────────────────────
-        print("[1/6] Ingesting source & reference images...")
+        _step(1, "Ingesting source & reference images")
         if isinstance(source_input, str) and isinstance(reference_input, str):
             data = load_image_pair(source_input, reference_input, grayscale=True)
             source_raw = data["source"]
@@ -97,32 +108,27 @@ class LunarRegistrationPipeline:
             reference_raw, reference_orig = prep(reference_input)
 
         # ── 2. Illumination & Radiometric Preprocessing ────────────────
-        print(f"[2/6] Applying illumination normalization (CLAHE clip={clahe_clip})...")
+        _step(2, f"Illumination normalization (CLAHE clip={clahe_clip})")
         source_prep, reference_prep = preprocess_pair(
             source_raw, reference_raw, clip_limit=clahe_clip
         )
 
         # ── 3. Feature Matching (DINOv2 + SuperPoint + LightGlue) ─────
-        print("[3/6] DINOv2 cross-modal analysis + SuperPoint + LightGlue matching...")
+        _step(3, "DINOv2 cross-modal analysis + SuperPoint/LightGlue matching")
         hierarchical_stages = None
 
         if enable_hierarchical:
             print("      Using hierarchical coarse-to-fine pipeline (3 stages)...")
             hier_result = self.hierarchical.match_hierarchical(
-                source_prep, reference_prep
+                source_prep, reference_prep, ransac_threshold=ransac_thresh
             )
             hierarchical_stages = hier_result.get("stages", [])
-            H = hier_result["final_homography"]
             match_result = hier_result["match_result"]
-            # Build verify_result from hierarchical output
-            verify_result = hier_result.get("verify_result", {})
-            if verify_result and "inlier_mask" not in verify_result:
-                # Run standard verification on the final match for full metrics
-                verify_result = verify_matches(
-                    match_result, source_prep.shape,
-                    ransac_threshold=ransac_thresh
-                )
-                H = verify_result["homography"] if verify_result["homography"] is not None else H
+            # Already a full verify dict in original coords (errors, distribution)
+            verify_result = hier_result["verify_result"]
+            H = verify_result.get("homography")
+            print(f"      Verified {verify_result.get('num_inliers', 0)} inliers "
+                  f"({verify_result.get('inlier_ratio', 0.0)*100:.1f}%).")
         else:
             match_result = self.matcher.match(source_prep, reference_prep)
             print(f"      Found {match_result['num_matches']} raw candidate matches.")
@@ -130,7 +136,7 @@ class LunarRegistrationPipeline:
                 print(f"      DINOv2 cross-modal similarity: {match_result['dinov2_similarity']:.3f}")
 
             # ── 4. Geometric Verification & Inlier Filtering (RANSAC) ──
-            print(f"[4/6] RANSAC homography estimation (thresh={ransac_thresh or 'default'})...")
+            _step(4, f"RANSAC homography estimation (thresh={ransac_thresh or 'default'} px)")
             verify_result = verify_matches(
                 match_result, source_prep.shape,
                 ransac_threshold=ransac_thresh
@@ -143,7 +149,7 @@ class LunarRegistrationPipeline:
         uncertainty_result = None
         if enable_mc_dropout:
             mc_passes = self.cfg.get("mc_dropout_passes", 10)
-            print(f"[5/6] Monte Carlo Dropout uncertainty estimation ({mc_passes} passes)...")
+            _step(5, f"Monte Carlo Dropout uncertainty ({mc_passes} passes)")
             try:
                 uncertainty_result = estimate_uncertainty(
                     self.matcher, source_prep, reference_prep,
@@ -163,10 +169,10 @@ class LunarRegistrationPipeline:
                     "uncertainty_map": None,
                 }
         else:
-            print("[5/6] Monte Carlo Dropout: skipped.")
+            _step(5, "Monte Carlo Dropout: skipped")
 
         # ── 6. Image Registration & Evaluation ─────────────────────────
-        print("[6/6] Warping source coordinate space and compiling report...")
+        _step(6, "Warping source into reference frame & compiling report")
         if H is not None:
             reg_result = register_images(source_raw, reference_raw, H)
             warped = reg_result["warped_source"]

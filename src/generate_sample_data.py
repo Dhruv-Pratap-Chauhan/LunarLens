@@ -62,8 +62,11 @@ def create_lunar_test_pair(
     Applies known perspective warp + illumination shift.
     """
     os.makedirs(save_dir, exist_ok=True)
-    ref_path = os.path.join(save_dir, "lunar_reference_basemap.png")
-    src_path = os.path.join(save_dir, "lunar_chandrayaan2_source.png")
+    # Distinct filenames: generate_sensor_suite() also writes a
+    # "lunar_reference_basemap.png" from a *different* surface (seed 42), so
+    # sharing that name orphaned this pair's source image.
+    ref_path = os.path.join(save_dir, "lunar_demo_reference.png")
+    src_path = os.path.join(save_dir, "lunar_demo_source.png")
 
     # Generate base lunar terrain
     ref_img = generate_lunar_surface(width=800, height=800, seed=101)

@@ -21,3 +21,6 @@ output/*.png
 
 # Local Claude Code tooling (launch.json for preview, etc.)
 .claude/
+
+# Generated demo pair (recreated at app start by create_lunar_test_pair)
+data/sample/lunar_demo_*.png

@@ -4,5 +4,21 @@ gatherUsageStats = false
 [server]
 headless = true
 port = 8501
-enableCORS = false
-enableXsrfProtection = false
+# Security: keep Streamlit's built-in protections ON for the public VPS.
+# XSRF protection guards the upload/widget endpoints against cross-site
+# requests; CORS restricts which origins can talk to the websocket.
+enableCORS = true
+enableXsrfProtection = true
+# Cap uploads (MB). Judges' images are a few MB; this blocks a 2 GB upload
+# from filling the VPS disk or RAM.
+maxUploadSize = 50
+maxMessageSize = 200
+enableStaticServing = false
+
+[theme]
+base = "dark"
+primaryColor = "#00FFB3"
+backgroundColor = "#050A1F"
+secondaryBackgroundColor = "#0B1440"
+textColor = "#E6EDF7"
+font = "sans serif"

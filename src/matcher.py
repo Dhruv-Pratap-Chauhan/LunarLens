@@ -17,7 +17,7 @@ import numpy as np
 import cv2
 from lightglue import LightGlue, SuperPoint
 from lightglue.utils import numpy_image_to_torch
-from src.config import DEVICE, get_model_config
+from src.config import DEVICE, get_model_config, DINOV2_HUB_REPO
 
 
 class LunarMatcher:
@@ -36,7 +36,8 @@ class LunarMatcher:
         # ── Load DINOv2 Foundation Model ──────────────────────────────
         print(f"  Loading DINOv2 ({self.dinov2_variant})...")
         self.dinov2 = torch.hub.load(
-            "facebookresearch/dinov2", self.dinov2_variant, trust_repo=True
+            DINOV2_HUB_REPO, self.dinov2_variant,
+            trust_repo=True, skip_validation=True,
         )
         self.dinov2 = self.dinov2.eval().to(self.device)
         print(f"  ✓ DINOv2 ready ({self.dinov2_variant})")

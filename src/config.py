@@ -50,6 +50,13 @@ MODELS = {
 def get_model_config():
     return MODELS[MODEL_SIZE]
 
+# ── SUPPLY-CHAIN PINS ─────────────────────────────────────────────────────────
+# torch.hub downloads and *executes* hubconf.py from this GitHub repo at load
+# time. Pinning to an exact commit means an upstream push can't change what
+# runs on our machine. skip_validation also avoids a GitHub API round-trip on
+# every start (which hangs on a VPS with flaky GitHub access).
+DINOV2_HUB_REPO = "facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725fc8"
+
 # ── PATHS ─────────────────────────────────────────────────────────────────────
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR     = os.path.join(PROJECT_ROOT, "data")
