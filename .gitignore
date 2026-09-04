@@ -12,16 +12,20 @@ __pycache__/
 # Streamlit local config with credentials
 .streamlit/secrets.toml
 
-# OS Files
+# OS files
 .DS_Store
 Thumbs.db
 
-# Output directory (optional - generated during runs)
+# Pipeline run outputs
 output/*.png
+output/*.jpg
 
-# Local Claude Code tooling (launch.json for preview, etc.)
+# Local Claude Code tooling
 .claude/
 
-# Generated demo pair + ground-truth warps (recreated at app start)
+# Synthetic control pair — regenerated on demand by generate_sample_data.py
 data/sample/lunar_demo_*.png
 data/sample/*.npz
+
+# WMTS tile cache — intermediate tiles, the stitched patches are what we keep
+data/real/.tilecache/

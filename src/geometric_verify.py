@@ -10,7 +10,8 @@ Takes raw matches from the matcher and:
 
 import cv2
 import numpy as np
-from src.config import RANSAC_THRESHOLD, RANSAC_CONFIDENCE, MIN_MATCHES
+from src.config import (RANSAC_THRESHOLD, RANSAC_CONFIDENCE, MIN_MATCHES,
+                        MIN_INLIERS, MIN_INLIER_RATIO)
 
 # Robust estimator. A/B on the synthetic demo pair (662 candidates, thr 3 px),
 # measured against the *known* warp used to generate it:
@@ -21,9 +22,98 @@ from src.config import RANSAC_THRESHOLD, RANSAC_CONFIDENCE, MIN_MATCHES
 HOMOGRAPHY_METHOD = cv2.USAC_ACCURATE
 
 
+def validate_homography(H: np.ndarray, src_shape: tuple,
+                        ref_shape: tuple = None) -> tuple[bool, str]:
+    """
+    Reject geometrically degenerate homographies.
+
+    RANSAC will happily return a matrix that fits a handful of collinear or
+    clustered points but folds, mirrors or explodes the image. Such a matrix
+    scores a *low* reprojection error on its own inliers — the metric cannot
+    catch it — so it is checked here against the geometry it implies for the
+    image as a whole. Without this, a 4-inlier fit is reported as a successful
+    registration and renders as a garbage overlay.
+
+    Returns (is_valid, reason).
+    """
+    if H is None or not np.all(np.isfinite(H)):
+        return False, "matrix is missing or contains non-finite values"
+
+    if abs(H[2, 2]) < 1e-12:
+        return False, "homography is not normalisable (h33 ~ 0)"
+    H = H / H[2, 2]
+
+    # 1. The linear part must preserve orientation and stay within sane scaling.
+    det = float(np.linalg.det(H[:2, :2]))
+    if det <= 0:
+        return False, f"transform mirrors the image (det={det:.3g})"
+    if not (1e-4 < det < 1e4):
+        return False, f"implausible scale change (det={det:.3g})"
+
+    # 2. Conditioning — a near-singular matrix collapses the image to a line.
+    try:
+        cond = float(np.linalg.cond(H[:2, :2]))
+    except np.linalg.LinAlgError:
+        return False, "linear part is singular"
+    if cond > 1e4:
+        return False, f"near-degenerate transform (condition number {cond:.3g})"
+
+    # 3. Project the source corners and check the resulting quadrilateral.
+    h, w = src_shape[:2]
+    corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float64)
+    hom = np.hstack([corners, np.ones((4, 1))])
+    proj = (H @ hom.T).T
+    if np.any(np.abs(proj[:, 2]) < 1e-9):
+        return False, "corners project to infinity"
+    quad = proj[:, :2] / proj[:, 2:3]
+    if not np.all(np.isfinite(quad)):
+        return False, "projected corners are not finite"
+
+    # Shoelace area, and convexity via consistent cross-product signs.
+    x, y = quad[:, 0], quad[:, 1]
+    area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+    src_area = float(w * h)
+    if area < src_area * 1e-4:
+        return False, "transform collapses the image to near-zero area"
+
+    edges = np.roll(quad, -1, axis=0) - quad
+    nxt = np.roll(edges, -1, axis=0)
+    # 2-D cross product z-component (np.cross dropped 2-D support in NumPy 2).
+    crosses = edges[:, 0] * nxt[:, 1] - edges[:, 1] * nxt[:, 0]
+    if not (np.all(crosses > 0) or np.all(crosses < 0)):
+        return False, "projected image is self-intersecting (bow-tie)"
+
+    # 4. The result must land somewhere near the reference, not 10^5 px away.
+    if ref_shape is not None:
+        rh, rw = ref_shape[:2]
+        limit = 20.0 * max(rw, rh)
+        if np.any(np.abs(quad) > limit):
+            return False, "projected image lands far outside the reference frame"
+        ratio = area / float(rw * rh)
+        if not (1e-4 < ratio < 1e3):
+            return False, f"projected area is implausible ({ratio:.3g}x the reference)"
+
+    return True, "ok"
+
+
+def _failed(n_matches: int, reason: str) -> dict:
+    return {
+        "homography": None,
+        "inlier_mask": np.zeros(n_matches, dtype=bool),
+        "inlier_src_pts": np.array([]),
+        "inlier_ref_pts": np.array([]),
+        "num_inliers": 0,
+        "num_total": n_matches,
+        "inlier_ratio": 0.0,
+        "rejection_reason": reason,
+    }
+
+
 def ransac_homography(src_pts: np.ndarray, ref_pts: np.ndarray,
                       threshold: float = None,
-                      confidence: float = None) -> dict:
+                      confidence: float = None,
+                      src_shape: tuple = None,
+                      ref_shape: tuple = None) -> dict:
     """
     Estimate homography using RANSAC and filter outliers.
     
@@ -49,19 +139,11 @@ def ransac_homography(src_pts: np.ndarray, ref_pts: np.ndarray,
         confidence = RANSAC_CONFIDENCE
     
     n_matches = len(src_pts)
-    
+
     if n_matches < MIN_MATCHES:
         print(f"  ⚠ Only {n_matches} matches (min: {MIN_MATCHES}). Cannot estimate homography.")
-        return {
-            "homography": None,
-            "inlier_mask": np.zeros(n_matches, dtype=bool),
-            "inlier_src_pts": np.array([]),
-            "inlier_ref_pts": np.array([]),
-            "num_inliers": 0,
-            "num_total": n_matches,
-            "inlier_ratio": 0.0,
-        }
-    
+        return _failed(n_matches, f"only {n_matches} candidate matches (minimum {MIN_MATCHES})")
+
     # Robust homography estimation (see HOMOGRAPHY_METHOD above)
     H, mask = cv2.findHomography(
         src_pts.reshape(-1, 1, 2),
@@ -74,21 +156,33 @@ def ransac_homography(src_pts: np.ndarray, ref_pts: np.ndarray,
     
     if H is None or mask is None:
         print("  ⚠ RANSAC failed to find homography.")
-        return {
-            "homography": None,
-            "inlier_mask": np.zeros(n_matches, dtype=bool),
-            "inlier_src_pts": np.array([]),
-            "inlier_ref_pts": np.array([]),
-            "num_inliers": 0,
-            "num_total": n_matches,
-            "inlier_ratio": 0.0,
-        }
-    
+        return _failed(n_matches, "RANSAC could not fit a homography to these matches")
+
     inlier_mask = mask.ravel().astype(bool)
     inlier_src = src_pts[inlier_mask]
     inlier_ref = ref_pts[inlier_mask]
     num_inliers = int(inlier_mask.sum())
-    
+    ratio = num_inliers / n_matches if n_matches > 0 else 0.0
+
+    # A handful of clustered or collinear inliers can fit a matrix that scores a
+    # low reprojection error while being geometric nonsense. Reject those here
+    # rather than reporting them as a successful registration.
+    if num_inliers < MIN_INLIERS:
+        print(f"  ⚠ Only {num_inliers} inliers (min: {MIN_INLIERS}) — rejecting as unreliable.")
+        return _failed(n_matches, f"only {num_inliers} geometrically consistent matches "
+                                  f"(minimum {MIN_INLIERS}) — too few to trust")
+
+    if ratio < MIN_INLIER_RATIO:
+        print(f"  ⚠ Inlier ratio {ratio:.2f} below {MIN_INLIER_RATIO} — rejecting as unreliable.")
+        return _failed(n_matches, f"only {ratio*100:.0f}% of matches agreed on a single "
+                                  f"transform (minimum {MIN_INLIER_RATIO*100:.0f}%)")
+
+    if src_shape is not None:
+        ok, reason = validate_homography(H, src_shape, ref_shape)
+        if not ok:
+            print(f"  ⚠ Rejected degenerate homography: {reason}")
+            return _failed(n_matches, f"estimated transform was degenerate — {reason}")
+
     return {
         "homography": H,
         "inlier_mask": inlier_mask,
@@ -96,7 +190,8 @@ def ransac_homography(src_pts: np.ndarray, ref_pts: np.ndarray,
         "inlier_ref_pts": inlier_ref,
         "num_inliers": num_inliers,
         "num_total": n_matches,
-        "inlier_ratio": num_inliers / n_matches if n_matches > 0 else 0.0,
+        "inlier_ratio": ratio,
+        "rejection_reason": None,
     }
 
 
@@ -175,7 +270,8 @@ def check_distribution_uniformity(keypoints: np.ndarray,
 
 
 def verify_matches(match_result: dict, image_shape: tuple,
-                    ransac_threshold: float = None) -> dict:
+                    ransac_threshold: float = None,
+                    reference_shape: tuple = None) -> dict:
     """
     Full geometric verification pipeline.
     
@@ -195,9 +291,11 @@ def verify_matches(match_result: dict, image_shape: tuple,
     src_pts = match_result["source_keypoints"]
     ref_pts = match_result["reference_keypoints"]
     
-    # Step 1: RANSAC
+    # Step 1: RANSAC, with degeneracy rejection
     ransac_result = ransac_homography(src_pts, ref_pts,
-                                      threshold=ransac_threshold)
+                                      threshold=ransac_threshold,
+                                      src_shape=image_shape,
+                                      ref_shape=reference_shape)
     
     # Step 2: Reprojection errors on inliers
     errors = np.array([])

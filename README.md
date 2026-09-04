@@ -1,228 +1,234 @@
-# 🛰️ LunarLens — Chandrayaan-2 Multi-Modal Lunar Image Registration
+# LunarLens
 
-> **Team LunarLens | Smart India Hackathon (SIH) 2026 | Space Technology**
+**Multi-modal lunar image registration with sub-pixel accuracy across Sun angle,
+scale and viewpoint.**
 
-Physics-grounded, sub-pixel accurate image registration pipeline that aligns Chandrayaan-2 optical images (OHRC, TMC-2, IIRS) to a lunar reference basemap — solving illumination, scale, and viewpoint variation using AI.
+Aligns imagery from different lunar instruments — different resolutions,
+different modalities, different missions — onto a common reference grid, and
+reports how accurate the result is against known ground truth.
 
-**🔗 Live Demo:** [http://15.235.193.186:8501](http://15.235.193.186:8501)
-
----
-
-## 🎯 Problem Statement (ISRO / SAC)
-
-> *"Multi-modal, Sun angle and scale invariant image correspondence using Chandrayaan-2 optical images (OHRC, TMC and IIRS)"*
-
-**The Problem:** Chandrayaan-2 captures images from 3 different cameras (OHRC 0.25m, TMC-2 5m, IIRS 80m). These images don't line up perfectly due to spacecraft jitter, pointing errors, and varying solar illumination. ISRO needs software that can automatically align these images to a common coordinate system with **sub-pixel accuracy (<0.5px RMSE)** and **uniform spatial distribution** of tie-points.
-
-**Our Solution:** LunarLens uses DINOv2 (a vision foundation model) to understand crater geology regardless of lighting conditions, SuperPoint+LightGlue for precise keypoint matching, RANSAC for geometric verification, and Monte Carlo Dropout for uncertainty estimation — delivering all ISRO-required metrics in an interactive Streamlit dashboard.
+Built for the Chandrayaan-2 payload set: OHRC (0.25 m panchromatic), TMC-2 (5 m
+stereo) and IIRS (80 m hyperspectral).
 
 ---
 
-## 🛰️ Chandrayaan-2 Sensors
+## What it does
 
-| Sensor | Full Name | Resolution | Type | Data Source |
-|--------|-----------|-----------|------|-------------|
-| **OHRC** | Orbiter High Resolution Camera | 0.25 m/px | Panchromatic Visible | [ISRO PRADAN](https://pradan.issdc.gov.in) |
-| **TMC-2** | Terrain Mapping Camera 2 | 5 m/px | Stereo Visible (3-band) | [ISRO PRADAN](https://pradan.issdc.gov.in) |
-| **IIRS** | Imaging Infrared Spectrometer | 80 m/px | 256-band Hyperspectral IR | [ISRO PRADAN](https://pradan.issdc.gov.in) |
+Two images of the same lunar terrain rarely line up. Spacecraft attitude jitter,
+pointing and ephemeris error, differing viewing geometry, and — hardest of all —
+different solar illumination mean that a crater photographed at a 68° Sun
+incidence angle and the same crater at 8° look like different terrain to a
+classical corner detector. At low Sun the image is shadow geometry; at high Sun
+it is albedo.
+
+LunarLens recovers the geometric transform between such images by matching on
+*semantic* structure rather than raw intensity, verifies the result
+geometrically, and refuses to answer when it cannot verify it.
 
 ---
 
-## ⚙️ Pipeline Architecture
+## Results
+
+Measured on real spacecraft imagery from LRO, Kaguya and Clementine, against
+ground truth derived from georeferencing. Full methodology and per-dataset
+tables in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+| Pair type | Median error vs ground truth | Best |
+|---|---|---|
+| Same-product | **0.274 px** | 0.205 px |
+| Controlled same-archive | **0.497 px** | 0.447 px |
+| Cross-mission | 2.978 px | 1.107 px |
+
+22 of 22 benchmark runs produced an accepted transform.
+
+### The cross-mission result is a measurement, not a miss
+
+Holding site, framing, applied warp and every setting constant, and varying
+*only* whether the two images come from the same archive:
+
+| Pair | Error vs ground truth |
+|---|---|
+| LRO WAC → LRO WAC | **0.447 px** |
+| Kaguya TC → Kaguya TC | **0.609 px** |
+| Kaguya TC → LRO WAC | **3.233 px** |
+
+The pipeline contributes ~0.5 px. The additional ~2.7 px is genuine
+georeferencing disagreement between two independently controlled lunar archives
+— LRO (2009–) and Kaguya (2007–2009) were each tied to the lunar reference frame
+separately. At 83 m/px that is roughly 250 m on the surface, which matters to
+anyone mosaicking products from both.
+
+That disagreement is exactly the class of problem multi-sensor registration
+exists to solve, and the system is measuring it.
+
+---
+
+## How it works
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│              LunarLens Registration Pipeline             │
-├──────────┬──────────────────────────────────────────────┤
-│ Stage 1  │ Data Ingestion                               │
-│          │ Load images, resize to max 1024px, grayscale │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 2  │ CLAHE Illumination Normalization              │
-│          │ Flatten shadows from varying sun angles       │
-│          │ Parameterized clip_limit (sidebar slider)     │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 3a │ DINOv2 Cross-Modal Semantic Analysis          │
-│          │ ViT-S/14 (85MB) — geological feature          │
-│          │ understanding across different sensors         │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 3b │ SuperPoint + LightGlue Feature Matching       │
-│          │ Up to 1024 keypoints, dense correspondences   │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 4  │ RANSAC Geometric Verification                 │
-│          │ USAC_ACCURATE (LO-RANSAC), 4×4 grid coverage   │
-│          │ Parameterized threshold (sidebar slider)       │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 5  │ Monte Carlo Dropout Uncertainty               │
-│          │ 10 stochastic passes, per-point confidence    │
-│          │ Toggleable via sidebar checkbox                │
-├──────────┼──────────────────────────────────────────────┤
-│ Stage 6  │ Registration + Evaluation                     │
-│          │ Warp source onto reference, generate overlay  │
-│          │ Compute RMSE, inlier count, inlier ratio      │
-├──────────┼──────────────────────────────────────────────┤
-│ Optional │ Hierarchical Coarse-to-Fine (3-stage)         │
-│          │ 256px → 512px → 1024px progressive matching   │
-│          │ Toggleable via sidebar checkbox                │
-└──────────┴──────────────────────────────────────────────┘
+source (moving) ─┐
+                 ├─▶ CLAHE ─▶ DINOv2 ─▶ SuperPoint ─▶ LightGlue ─▶ LO-RANSAC ─▶ H
+reference (fixed)┘           semantic   keypoints     matching     + geometric
+                             similarity                            acceptance gates
 ```
 
----
+| Component | Role | Licence |
+|---|---|---|
+| **DINOv2 ViT-S/14** | Cross-modal semantic embeddings — recognises a crater regardless of lighting | Apache-2.0 |
+| **SuperPoint** | Keypoint detection and description | MIT |
+| **LightGlue** | Attention-based matching between keypoint sets | Apache-2.0 |
+| **LO-RANSAC** (`USAC_ACCURATE`) | Geometric verification and outlier rejection | Apache-2.0 (OpenCV) |
+| **MC Dropout** | Per-tie-point confidence from stochastic passes | — |
 
-## 📊 ISRO-Required Output Metrics
+Optional 3-stage coarse-to-fine matching (256 → 512 → 1024 px) bridges large
+scale gaps by pre-warping the source with each stage's estimate.
 
-| Metric | Description | Target |
-|--------|-------------|--------|
-| **RMSE** | Root Mean Square reprojection Error | < 0.5 px (sub-pixel) |
-| **Inlier Match Count** | RANSAC-verified correct correspondences | Higher = better |
-| **Inlier Ratio** | Inliers / Total matches | > 50% |
-| **Spatial Distribution** | 4×4 grid uniformity coverage | > 75% cells occupied |
-| **DINOv2 Similarity** | Cross-modal semantic similarity score | > 0.5 |
-| **MC Confidence** | Mean uncertainty-calibrated confidence | > 0.7 |
-| **Ground-Truth Error** | Estimated transform vs the exact warp a synthetic pair was built with — threshold-independent, unlike inlier RMSE | < 0.5 px |
+All models are open-source and run locally. No cloud APIs, no keys; fully
+offline after first setup.
 
----
-
-## 🧠 AI/ML Models Used
-
-| Model | Purpose | License | Size |
-|-------|---------|---------|------|
-| **DINOv2 ViT-S/14** | Cross-modal semantic feature extraction (understands crater shapes regardless of lighting) | Apache 2.0 | 85 MB |
-| **SuperPoint** | Keypoint detection (finds corners, edges, crater rims) | MIT | ~5 MB |
-| **LightGlue** | Feature matching (finds correspondences between keypoint pairs) | Apache 2.0 | ~10 MB |
-| **LO-RANSAC (USAC_ACCURATE)** | Geometric verification + outlier filtering — 2× lower ground-truth error than plain RANSAC in our A/B | OpenCV (Apache 2.0) | Built-in |
-
-> All models are 100% open-source with permissive licenses. No API keys, no cloud dependencies.
+Full technical detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## 🖥️ Streamlit Dashboard (3 Modes)
+## Two error metrics, always both
 
-### Mode 1: Quick Demo
-One-click registration of a bundled pair. Uses a real Chandrayaan-2 OHRC patch if one is present in `data/real/`; otherwise a procedurally generated lunar pair with a *known* transform (18.5° rotation, 0.88× scale, projective tilt, 45° Sun-azimuth shift), which also unlocks the ground-truth error metric.
+**Inlier RMSE** measures scatter of the surviving tie-points about the fitted
+model. It moves with the RANSAC threshold — tighten it and the number falls
+because points were excluded, not because the transform improved — and it cannot
+detect a transform that is confidently wrong.
 
-### Mode 2: 3-Sensor Multi-Layer Fusion
-Co-registers simulated OHRC + TMC-2 + IIRS products to a common reference grid with per-sensor accuracy (including ground-truth error), a layer-toggle fusion view, and a per-sensor drill-down into the full scorecard.
+**Ground-truth error** measures the distance between the recovered transform and
+the true one, sampled across the frame. Threshold-independent. This is the
+number that reflects accuracy.
 
-### Mode 3: Register Any Pair
-Upload any source (moving) and reference (fixed) image pair — inputs are validated (size floor/ceiling, RGBA/16-bit normalisation, decompression-bomb cap) and every failure becomes a readable message, never a traceback. A bundled-pairs gallery gives judges a one-click run when they have no imagery to hand.
-
-### Every result page
-Live 6-stage progress, honest pass/fail banner, metric tiles, and tabs for correspondences, a draggable before/after slider, blend/false-colour overlay, **AI Insights** (DINOv2 similarity heatmap, MC-Dropout confidence histogram, 4×4 tie-point grid), full details with a JSON report download, and the coarse-to-fine progression when hierarchical mode is on. Results persist across widget interactions.
-
-### Sidebar Controls (All Wired to Backend)
-- **CLAHE Threshold** (1.0–6.0): Controls shadow flattening intensity
-- **RANSAC Threshold** (0.5–8.0 px): Controls inlier/outlier sensitivity
-- **MC Dropout Checkbox**: Enables/disables uncertainty estimation (10 passes)
-- **Hierarchical Matching Checkbox**: Enables/disables coarse-to-fine 3-stage pipeline
+During development, four datasets returned "successful" registrations with
+excellent inlier RMSE and ground-truth errors between 725 and 46,000 px —
+degenerate matrices fitted to four or five clustered points. Geometric
+acceptance gates now reject those, and the system reports *why* it declined
+rather than emitting a plausible-looking wrong answer.
 
 ---
 
-## 🚀 Installation & Setup
+## Data
 
-### Prerequisites
-- Python 3.10+
-- pip
+Every bundled image is genuine lunar spacecraft data from
+[NASA Solar System Treks](https://trek.nasa.gov/moon/) — nothing is drawn or
+invented. Because all products are georeferenced to one lunar grid, the true
+transform between any two patches is known in closed form, which is what makes
+ground-truth accuracy measurable on real imagery.
 
-### Local Setup (Mac/Linux)
+| Instrument | Mission | Agency | Resolution | Stands in for |
+|---|---|---|---|---|
+| LROC Narrow Angle Camera | LRO | NASA/ASU | 0.65 m/px | OHRC (0.25 m) |
+| Kaguya Terrain Camera | Kaguya/SELENE | JAXA | 20.8 m/px | TMC-2 (5 m) |
+| LROC Wide Angle Camera | LRO | NASA/ASU | 83 m/px | Reference basemap |
+| Clementine UVVIS FeO / TiO₂ | Clementine | NASA/USGS | 333 m/px | IIRS (80 m) |
+| LOLA + Kaguya merged DEM | LRO / Kaguya | NASA/JAXA | 20.8 m/px | Terrain context |
+
+Sites include Tycho, Copernicus, Aristarchus, Marius Hills and Tranquility Base.
+
+Provenance, licensing, the ground-truth derivation and how to add real
+Chandrayaan-2 products: [docs/DATA.md](docs/DATA.md).
+
+---
+
+## The dashboard
+
+Three workspaces:
+
+**Quick demo** — one-click registration of Kaguya Terrain Camera imagery onto
+the LRO WAC basemap at Tycho Crater, scored against ground truth.
+
+**Multi-sensor fusion** — co-registers three genuinely different instruments
+over Aristarchus Plateau (optical camera, laser-altimeter terrain model,
+spectral mineral map) onto one grid, with per-sensor accuracy and a layer-toggle
+fused product.
+
+**Register any pair** — upload any two images, or pick from a gallery of
+bundled real pairs. Inputs are validated; failures surface as guidance, never a
+traceback.
+
+Every result includes live six-stage progress, correspondence visualisation, a
+draggable before/after slider, blend and false-colour overlays, a DINOv2
+similarity heatmap, MC-Dropout confidence histogram, 4×4 tie-point distribution
+grid, and a downloadable JSON report.
+
+---
+
+## Quick start
+
 ```bash
-git clone https://github.com/Dhruv-Pratap-Chauhan/LunarLens.git
-cd LunarLens
-
-python3 -m venv venv
-source venv/bin/activate
-
+python3 -m venv venv && source venv/bin/activate
 pip install torch torchvision
 pip install -r requirements.txt
-pip install git+https://github.com/cvg/LightGlue.git
-
 streamlit run app.py
 ```
 
-### VPS Deployment
+First launch downloads model weights (~85 MB) and builds the real-imagery
+datasets (~9 MB). Subsequent launches are immediate.
+
 ```bash
-# From your local machine:
-./deploy.sh
-```
-The `deploy.sh` script syncs code to the VPS (excluding `venv/` to prevent Mac→Linux binary conflicts), installs the pinned dependencies, warms the model cache so the first visitor doesn't wait for DINOv2 to download, and restarts the systemd service.
-
----
-
-## 🔒 Security & robustness notes
-
-- Streamlit XSRF protection and CORS are **on**; uploads are capped at 50 MB (`.streamlit/config.toml`).
-- `torch.hub` loads DINOv2 from a **pinned commit** with `skip_validation` — no arbitrary upstream code, no GitHub API call at start-up. LightGlue is pinned to a commit in `requirements.txt`.
-- Uploads pass through a decompression-bomb cap (60 MP) and dtype/alpha normalisation before touching the pipeline.
-- No external requests at runtime — logos and models are local; the app runs fully offline once cached.
-- Every pipeline call is wrapped so failures surface as guidance, and results live in session state so nothing vanishes mid-demo.
-
----
-
-## 📁 Project Structure
-
-```
-LunarLens/
-├── app.py                          # Streamlit dashboard (3 modes, sidebar controls)
-├── deploy.sh                       # One-command VPS deployment script
-├── requirements.txt                # Python dependencies
-├── run_demo.py                     # CLI script to run pipeline without Streamlit
-├── PROTOTYPE_NOTES.md              # Model switching guide (light ↔ full)
-│
-├── src/
-│   ├── config.py                   # Device detection, model size toggle, paths
-│   ├── data_loader.py              # Image loading, resize, normalization
-│   ├── preprocessing.py            # CLAHE illumination normalization
-│   ├── generate_sensor_suite.py    # Synthetic OHRC/TMC/IIRS/Basemap generator
-│   ├── matcher.py                  # DINOv2 + SuperPoint + LightGlue engine
-│   ├── geometric_verify.py         # RANSAC homography + spatial uniformity
-│   ├── uncertainty.py              # Monte Carlo Dropout (10-pass stochastic)
-│   ├── hierarchical.py             # 3-stage coarse-to-fine matcher (256→512→1024)
-│   ├── registration.py             # Image warping + alpha blend + false-color overlay
-│   ├── evaluation.py               # RMSE, inlier count/ratio, grid coverage metrics
-│   ├── visualize.py                # Match visualization + 6-panel dashboard figure
-│   ├── pipeline.py                 # End-to-end orchestrator (6-stage pipeline)
-│   ├── extract_pds_patch.py        # np.memmap reader for raw ISRO PDS4 .img files
-│   └── process_real_ohrc.py        # Crop/extract patches from real OHRC strips
-│
-├── data/
-│   ├── sample/                     # Synthetic sensor suite + demo pair (auto-generated, with ground-truth warps)
-│   └── real/                       # Not tracked — drop real PRADAN patches here and Mode 1 / the gallery pick them up
-│
-└── output/                         # Generated visualizations and dashboards
+python benchmark.py --controls        # reproduce the accuracy tables
+python run_demo.py                    # headless single pair
+python -m src.fetch_lunar_data --list # available products and sites
+python -m src.build_demo_data --force # rebuild datasets from source
 ```
 
----
-
-## ⚡ Prototype vs Final Engine
-
-| Component | Prototype (Now — 8GB) | Final Engine (32GB GPU) |
-|-----------|----------------------|------------------------|
-| DINOv2 | ViT-S/14 (85MB, 384-dim) | ViT-B/14 (330MB, 768-dim) |
-| Matcher | SuperPoint + LightGlue (sparse) | LoFTR (detector-free dense) |
-| Segmentation | Not used | SAM ViT-B (375MB) |
-| MC Dropout | 10 passes | 50 passes |
-| Max Image Size | 1024 × 1024 px | 4096 × 4096 px per tile |
-| Sun Correction | CLAHE (statistical) | SPICE + Hapke Model (physics) |
-| Hierarchical | 3-stage (256→512→1024) | 5-stage (256→4096) |
-| Raw Data | Browse PNG previews | Full PDS4 .img via np.memmap |
-
-> Toggle between modes by changing `MODEL_SIZE = "light"` → `"full"` in `src/config.py`
+Deployment, security posture and operations:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
-## 🔗 Key Resources
+## Documentation
 
-| Resource | URL |
-|----------|-----|
-| ISRO PRADAN Portal | https://pradan.issdc.gov.in |
-| LROC QuickMap (Basemap) | https://quickmap.lroc.asu.edu |
-| DINOv2 (Facebook Research) | https://github.com/facebookresearch/dinov2 |
-| LightGlue (CVG, ETH Zurich) | https://github.com/cvg/LightGlue |
-| SIH 2026 Portal | https://www.sih.gov.in/sih2026PS |
+| Document | Contents |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Every model, pipeline stage, parameter, data structure and design decision |
+| [DATA.md](docs/DATA.md) | Data sources, provenance, ground-truth derivation, adding Chandrayaan-2 data |
+| [BENCHMARKS.md](docs/BENCHMARKS.md) | Methodology, full results, control experiment, estimator selection |
+| [ROADMAP.md](docs/ROADMAP.md) | Where the system loses accuracy and what removes each limitation |
+| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Setup, VPS deployment, Docker, security, troubleshooting |
 
 ---
 
-## 🏆 Team LunarLens
+## Project layout
 
-Smart India Hackathon 2026 — Space Technology — Software
+```
+app.py                      Streamlit dashboard
+benchmark.py                Accuracy benchmark against ground truth
+run_demo.py                 Headless single-pair CLI
+deploy.sh                   Mirror, install, warm up, restart
 
-*Last updated: September 4, 2026*
+src/
+  config.py                 Device, model profiles, thresholds, paths
+  pipeline.py               Six-stage orchestrator
+  matcher.py                DINOv2 + SuperPoint + LightGlue
+  geometric_verify.py       LO-RANSAC, degeneracy rejection, acceptance gates
+  hierarchical.py           3-stage coarse-to-fine matching
+  uncertainty.py            Monte Carlo Dropout confidence
+  preprocessing.py          CLAHE illumination normalisation
+  registration.py           Warping, blending, false-colour overlay
+  evaluation.py             Metrics and report assembly
+  visualize.py              Correspondence and dashboard rendering
+  data_loader.py            Loading, normalisation, resizing
+  fetch_lunar_data.py       NASA Trek WMTS client and product catalogue
+  build_demo_data.py        Dataset construction with georeferenced ground truth
+  generate_sample_data.py   Synthetic control pair
+  extract_pds_patch.py      Memory-mapped PDS4 .img reader
+
+data/real/                  Real spacecraft imagery + manifest with ground truth
+data/sample/                Synthetic control pair (regenerated on demand)
+docs/                       Documentation
+```
+
+---
+
+## Acknowledgements
+
+Lunar imagery courtesy of NASA/GSFC/Arizona State University (LROC),
+NASA/USGS (Clementine), and JAXA (Kaguya/SELENE), delivered via
+[NASA Solar System Treks](https://trek.nasa.gov/moon/).
+
+Models: [DINOv2](https://github.com/facebookresearch/dinov2) (Meta AI),
+[LightGlue and SuperPoint](https://github.com/cvg/LightGlue) (CVG, ETH Zürich),
+[OpenCV](https://opencv.org/).

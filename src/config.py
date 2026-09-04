@@ -61,17 +61,27 @@ DINOV2_HUB_REPO = "facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR     = os.path.join(PROJECT_ROOT, "data")
 SAMPLE_DIR   = os.path.join(DATA_DIR, "sample")
+REAL_DIR     = os.path.join(DATA_DIR, "real")
 OUTPUT_DIR   = os.path.join(PROJECT_ROOT, "output")
 
 # Create dirs if needed
 os.makedirs(SAMPLE_DIR, exist_ok=True)
+os.makedirs(REAL_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # ── REGISTRATION PARAMS ──────────────────────────────────────────────────────
 RANSAC_THRESHOLD   = 3.0      # RANSAC reprojection threshold in pixels
 RANSAC_CONFIDENCE  = 0.999    # RANSAC confidence level
-MIN_MATCHES        = 10       # Minimum matches to attempt registration
+MIN_MATCHES        = 10       # Minimum candidate matches to attempt registration
 SUBPIXEL_TARGET    = 0.5      # Target accuracy in pixels
+
+# Acceptance gates. A homography needs only 4 points, but a fit from a handful
+# of clustered or collinear points scores a low reprojection error while being
+# geometric nonsense — the error metric cannot detect it. These thresholds, plus
+# validate_homography() in geometric_verify.py, reject those instead of
+# reporting them as a successful registration.
+MIN_INLIERS        = 15       # Minimum geometrically consistent matches to accept
+MIN_INLIER_RATIO   = 0.10     # Minimum share of candidates agreeing on one transform
 
 # ── PRINT CONFIG ON IMPORT ────────────────────────────────────────────────────
 def print_config():

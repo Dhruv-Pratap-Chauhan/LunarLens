@@ -1,0 +1,257 @@
+# Benchmarks
+
+Measured registration accuracy on real lunar spacecraft imagery, with the
+methodology needed to reproduce and to interpret the numbers.
+
+- [1. What is measured](#1-what-is-measured)
+- [2. Reproducing](#2-reproducing)
+- [3. Headline results](#3-headline-results)
+- [4. Full results](#4-full-results)
+- [5. The control experiment](#5-the-control-experiment)
+- [6. Estimator selection](#6-estimator-selection)
+- [7. Effect of hierarchical matching](#7-effect-of-hierarchical-matching)
+- [8. Effect of the RANSAC threshold](#8-effect-of-the-ransac-threshold)
+- [9. How to read these numbers](#9-how-to-read-these-numbers)
+
+---
+
+## 1. What is measured
+
+Two error figures, and the distinction between them is the whole point.
+
+**Inlier RMSE** — root-mean-square reprojection error of the verified
+tie-points about the fitted model. Measures scatter of the surviving points. It
+*moves with the RANSAC threshold*: tighten the threshold and it falls, because
+loose points are excluded, not because the transform improved. It cannot detect
+a transform that is confidently wrong.
+
+**Ground-truth error** — distance between the recovered transform and the true
+one, sampled on a 25x25 grid across the interior of the frame (12% margin
+excluded). Threshold-independent. This is the number that reflects registration
+accuracy, and it is the one to quote.
+
+Ground truth is available for every bundled dataset because all products are
+georeferenced to a common lunar grid; the derivation is in
+[DATA.md §5](DATA.md#5-how-ground-truth-is-derived).
+
+**Pair kinds.** Results are grouped by a distinction that turns out to dominate
+everything else:
+
+- **same-product** — source and reference cut from one archive. `H_truth` is
+  complete, so the residual is pipeline error alone.
+- **control** — same-product pairs constructed with *identical* geometry to a
+  cross-mission dataset, isolating the mission variable (§5).
+- **cross-mission** — source and reference from different archives. The residual
+  additionally contains genuine georeferencing disagreement between them.
+
+---
+
+## 2. Reproducing
+
+```bash
+python benchmark.py --controls
+python benchmark.py --controls --json results.json    # machine-readable
+python benchmark.py --flat-only                       # skip hierarchical pass
+```
+
+Configuration for the run below — Apple M-series, MPS backend, `MODEL_SIZE =
+"light"` (DINOv2 ViT-S/14, 1024 keypoints, 1024 px working resolution), RANSAC
+threshold 3.0 px, MC Dropout disabled for timing consistency.
+
+Datasets are fetched once and cached; the benchmark is deterministic apart from
+sub-millisecond timing noise.
+
+---
+
+## 3. Headline results
+
+22 runs across 9 datasets in two matching modes. **22/22 produced an accepted
+transform** — no rejections, no degenerate matrices.
+
+| Pair kind | Runs | Median GT RMSE | Best |
+|---|---|---|---|
+| **same-product** | 2 | **0.274 px** | 0.205 px |
+| **control** | 4 | **0.497 px** | 0.447 px |
+| cross-mission | 16 | 2.978 px | 1.107 px |
+
+The pipeline is **sub-pixel** when ground truth is unambiguous. On
+cross-mission pairs it settles at roughly 3 px — and §5 shows that this is not
+pipeline error.
+
+---
+
+## 4. Full results
+
+Flat = single-pass matching. Hier = 3-stage coarse-to-fine.
+`cand` = candidate matches from LightGlue, `inl` = geometrically verified
+inliers, `cov` = fraction of the 4x4 grid occupied.
+
+| Dataset | Mode | Kind | cand | inl | Inlier RMSE | **GT RMSE** | GT max | cov | s |
+|---|---|---|---|---|---|---|---|---|---|
+| mode1: Tycho Crater | flat | cross-mission | 326 | 261 | 1.497 | 3.173 | 4.321 | 0.69 | 2.8 |
+| mode2: Kaguya Terrain Camera | flat | cross-mission | 218 | 97 | 1.701 | 2.821 | 3.290 | 0.62 | 1.7 |
+| mode2: LOLA + Kaguya DEM | flat | cross-mission | 152 | 65 | 1.696 | 2.095 | 6.442 | 0.75 | 1.8 |
+| mode2: Clementine UVVIS | flat | cross-mission | 212 | 41 | 1.891 | 2.389 | 7.831 | 0.81 | 1.1 |
+| gallery: copernicus_kaguya_wac | flat | cross-mission | 337 | 140 | 1.624 | 5.947 | 18.695 | 0.69 | 2.0 |
+| **gallery: apollo11_nac** | flat | **same-product** | 400 | 376 | 1.172 | **0.344** | 1.104 | 0.81 | 1.5 |
+| gallery: aristarchus_feo_wac | flat | cross-mission | 227 | 60 | 1.913 | 1.123 | 2.437 | 0.88 | 1.2 |
+| gallery: tycho_lola_wac | flat | cross-mission | 219 | 153 | 1.624 | 3.183 | 5.483 | 0.88 | 2.0 |
+| gallery: marius_kaguya_wac | flat | cross-mission | 405 | 343 | 1.711 | 3.536 | 4.312 | 1.00 | 1.6 |
+| **control: WAC → WAC** | flat | **control** | 460 | 447 | 0.957 | **0.480** | 0.687 | 0.69 | 1.7 |
+| **control: Kaguya → Kaguya** | flat | **control** | 446 | 436 | 0.960 | **0.514** | 0.778 | 0.69 | 1.6 |
+| mode1: Tycho Crater | hier | cross-mission | 339 | 267 | 1.523 | 3.233 | 6.302 | 0.69 | 3.5 |
+| mode2: Kaguya Terrain Camera | hier | cross-mission | 182 | 102 | 1.746 | 2.664 | 3.921 | 0.75 | 2.9 |
+| mode2: LOLA + Kaguya DEM | hier | cross-mission | 237 | 125 | 1.744 | **1.107** | 1.708 | 0.94 | 3.0 |
+| mode2: Clementine UVVIS | hier | cross-mission | 209 | 48 | 1.577 | 2.511 | 5.557 | 0.75 | 2.9 |
+| gallery: copernicus_kaguya_wac | hier | cross-mission | 360 | 192 | 1.579 | 3.831 | 6.770 | 0.69 | 3.9 |
+| **gallery: apollo11_nac** | hier | **same-product** | 446 | 440 | 0.965 | **0.205** | 0.462 | 0.88 | 3.2 |
+| gallery: aristarchus_feo_wac | hier | cross-mission | 214 | 60 | 1.857 | 1.238 | 3.619 | 1.00 | 3.5 |
+| gallery: tycho_lola_wac | hier | cross-mission | 236 | 163 | 1.678 | 3.136 | 4.865 | 0.88 | 3.3 |
+| gallery: marius_kaguya_wac | hier | cross-mission | 416 | 324 | 1.705 | 3.521 | 4.495 | 1.00 | 3.7 |
+| **control: WAC → WAC** | hier | **control** | 488 | 476 | 0.798 | **0.447** | 0.733 | 0.69 | 3.3 |
+| **control: Kaguya → Kaguya** | hier | **control** | 467 | 457 | 0.819 | **0.609** | 1.433 | 0.69 | 3.4 |
+
+Note the two columns diverging: inlier RMSE sits in a narrow 0.8–1.9 px band
+across *every* row, while ground-truth error ranges from 0.2 px to 5.9 px. Inlier
+RMSE simply does not distinguish a near-perfect registration from a mediocre
+one. That is the case for reporting both.
+
+The `aristarchus_feo_wac` row deserves note: a Clementine iron-abundance map —
+false-colour, 333 m/px, a different physical quantity entirely — registered onto
+grey optical imagery at **1.12 px**, with 88–100% grid coverage. That is the
+hardest modality gap in the set.
+
+---
+
+## 5. The control experiment
+
+The cross-mission results cluster around 3 px while same-product results are
+sub-pixel. Two explanations were possible: the pipeline degrades on cross-modal
+input, or the archives genuinely disagree. These are distinguishable.
+
+**Method.** Hold everything constant except the mission. Same site (Tycho), same
+spans (2.3° source into 3.2° reference), same applied warp (−12°, 0.95x,
++16/−11 px, 0.25 tilt), same pipeline settings. Vary only whether source and
+reference come from one archive or two.
+
+**Result** (hierarchical mode):
+
+| Pair | Inliers | GT RMSE | GT max |
+|---|---|---|---|
+| LRO WAC → LRO WAC | 476 | **0.447 px** | 0.733 px |
+| Kaguya TC → Kaguya TC | 457 | **0.609 px** | 1.433 px |
+| Kaguya TC → LRO WAC | 267 | **3.233 px** | 6.302 px |
+
+Identical geometry, identical warp, identical settings. The only variable is
+whether the two images come from the same mission — and the error rises by a
+factor of six.
+
+**Conclusion.** The pipeline recovers the transform to **0.45–0.61 px**. The
+additional ~2.7 px on cross-mission pairs is *real georeferencing disagreement
+between independently controlled archives*: LRO (2009–), Kaguya (2007–2009) and
+Clementine (1994) were each tied to the lunar reference frame separately, with
+different control networks and different epochs, and they do not agree
+perfectly.
+
+This reframes the result. The system is not failing to reach sub-pixel on real
+data — it is **measuring a real offset between two space agencies' lunar
+archives**, which is precisely the class of problem the registration brief
+exists to solve. A ~3 px disagreement at 83 m/px is roughly 250 m on the
+surface, a meaningful figure for anyone mosaicking products from both archives.
+
+---
+
+## 6. Estimator selection
+
+`cv2.findHomography` estimator, chosen by measurement on the synthetic control
+pair (662 candidates, 3 px threshold), scored against the known warp:
+
+| Estimator | Inlier RMSE | **GT RMSE** | GT max | Time |
+|---|---|---|---|---|
+| `cv2.RANSAC` | 0.976 | 0.208 | 0.769 | ~1 ms |
+| `cv2.USAC_MAGSAC` | 0.967 | 0.137 | 0.463 | ~2 ms |
+| **`cv2.USAC_ACCURATE`** | 0.965 | **0.095** | **0.283** | ~2 ms |
+
+`USAC_ACCURATE` (LO-RANSAC with SPRT) halves the ground-truth error against
+plain RANSAC for about 1 ms. Inlier RMSE barely moves — again, it is not
+measuring transform quality.
+
+It is also far less threshold-sensitive. Plain RANSAC at a 1 px threshold
+reports a *better* inlier RMSE (0.618) while its ground-truth error degrades to
+1.48 px max — a case where the conventional metric actively misleads.
+
+Set in `HOMOGRAPHY_METHOD`, `src/geometric_verify.py`.
+
+---
+
+## 7. Effect of hierarchical matching
+
+Enabling 3-stage coarse-to-fine, by dataset (GT RMSE, px):
+
+| Dataset | Flat | Hier | Change |
+|---|---|---|---|
+| mode2: LOLA + Kaguya DEM | 2.095 | **1.107** | −47% |
+| gallery: copernicus_kaguya_wac | 5.947 | **3.831** | −36% |
+| gallery: apollo11_nac | 0.344 | **0.205** | −40% |
+| control: WAC → WAC | 0.480 | **0.447** | −7% |
+| mode2: Kaguya Terrain Camera | 2.821 | 2.664 | −6% |
+| mode2: Clementine UVVIS | 2.389 | 2.511 | +5% |
+| mode1: Tycho Crater | 3.173 | 3.233 | +2% |
+| gallery: aristarchus_feo_wac | 1.123 | 1.238 | +10% |
+
+Hierarchical helps most where the scale gap or misalignment is largest, and is
+roughly neutral elsewhere, at about double the runtime (1.5 s → 3.3 s typical).
+It also consistently improves grid coverage — the LOLA case goes from 0.75 to
+0.94 — because the pre-warped later stages find correspondences in regions the
+single-pass matcher misses.
+
+Off by default; worth enabling for large scale gaps or when coverage is poor.
+
+---
+
+## 8. Effect of the RANSAC threshold
+
+On the synthetic control pair, showing why the threshold must not be tuned
+against inlier RMSE:
+
+| Estimator | Threshold | Inliers | Inlier RMSE | **GT RMSE** | GT max |
+|---|---|---|---|---|---|
+| RANSAC | 3.0 | 638 | 0.976 | 0.208 | 0.769 |
+| RANSAC | 1.5 | 581 | 0.789 | 0.177 | 0.431 |
+| RANSAC | 1.0 | 445 | 0.618 | 0.378 | 1.476 |
+| USAC_ACCURATE | 3.0 | 638 | 0.965 | 0.095 | 0.283 |
+| USAC_ACCURATE | 1.5 | 576 | 0.768 | 0.078 | 0.243 |
+| USAC_ACCURATE | 1.0 | 451 | 0.605 | 0.074 | 0.177 |
+
+With plain RANSAC, tightening from 1.5 to 1.0 px *improves* inlier RMSE
+(0.789 → 0.618) while *degrading* true accuracy (0.177 → 0.378). Optimising the
+visible metric makes the result worse. `USAC_ACCURATE` does not exhibit this,
+which is a second reason it was chosen.
+
+---
+
+## 9. How to read these numbers
+
+**Quote ground-truth error, not inlier RMSE.** The former is threshold-independent
+and reflects whether the transform is right. The latter is a scatter statistic
+that a tighter threshold can always improve.
+
+**Sub-pixel is achieved** — 0.205 to 0.609 px — whenever ground truth is
+unambiguous, which is exactly the same-product and control cases.
+
+**The ~3 px on cross-mission pairs is a measurement, not a miss.** §5 isolates
+it: the pipeline contributes ~0.5 px, and the rest is real disagreement between
+archives.
+
+**Coverage matters alongside error.** A 0.5 px transform fitted to points
+clustered in one corner will not hold across the frame. Coverage of 0.69–1.00
+means tie-points are spread across most of the 4x4 grid, which is why maximum
+ground-truth error stays close to the RMS.
+
+**Every run was accepted.** With acceptance gates active (≥15 inliers, ≥10%
+ratio, non-degenerate geometry), 22/22 runs produced a valid transform and none
+required rejection — meaning the gates are not silently discarding good work.
+Their value is shown by what they caught during development: before they
+existed, four datasets returned "successful" registrations with ground-truth
+errors between 725 and 46,000 px, from matrices fitted to 4–5 clustered points
+that scored excellent inlier RMSE.

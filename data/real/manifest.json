@@ -1,0 +1,855 @@
+{
+  "_about": "Real lunar imagery from NASA Solar System Treks (Moon Trek). LRO NAC/WAC and Clementine are NASA public-domain products; Kaguya Terrain Camera is JAXA. Ground-truth transforms are derived from each patch's geographic footprint plus a documented warp.",
+  "_source": "https://trek.nasa.gov/moon/",
+  "_generated_by": "python -m src.build_demo_data",
+  "mode1": {
+    "source_image": "mode1_tycho_source.png",
+    "reference_image": "mode1_tycho_reference.png",
+    "source": {
+      "product_key": "kaguya_tc",
+      "layer": "Kaguya_TCortho_Mosaic_Global_4096ppd",
+      "instrument": "Terrain Camera (TC)",
+      "mission": "Kaguya / SELENE",
+      "agency": "JAXA",
+      "kind": "optical",
+      "chandrayaan2_analog": "TMC-2 (5 m)",
+      "note": "Global orthorectified Terrain Camera mosaic \u2014 a stereo mapping camera, like TMC-2.",
+      "zoom": 8,
+      "resolution_m_per_px": 83.286,
+      "bbox_deg": {
+        "lon_min": -12.51,
+        "lon_max": -10.209999999999999,
+        "lat_min": -44.46,
+        "lat_max": -42.160000000000004
+      },
+      "center_deg": {
+        "lat": -43.31,
+        "lon": -11.36
+      },
+      "span_deg": 2.3,
+      "size_px": [
+        838,
+        837
+      ],
+      "tiles_returned": "20/20",
+      "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Kaguya_TCortho_Mosaic_Global_4096ppd/1.0.0/default/default028mm/8/{row}/{col}.png",
+      "credit": "JAXA \u2014 Kaguya / SELENE / Terrain Camera (TC), via NASA Solar System Treks (public domain)"
+    },
+    "reference": {
+      "product_key": "wac_basemap",
+      "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+      "instrument": "LROC Wide Angle Camera",
+      "mission": "Lunar Reconnaissance Orbiter",
+      "agency": "NASA/ASU",
+      "kind": "optical",
+      "chandrayaan2_analog": "Reference basemap",
+      "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+      "zoom": 8,
+      "resolution_m_per_px": 83.286,
+      "bbox_deg": {
+        "lon_min": -12.959999999999999,
+        "lon_max": -9.76,
+        "lat_min": -44.910000000000004,
+        "lat_max": -41.71
+      },
+      "center_deg": {
+        "lat": -43.31,
+        "lon": -11.36
+      },
+      "span_deg": 3.2,
+      "size_px": [
+        1165,
+        1165
+      ],
+      "tiles_returned": "30/30",
+      "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/8/{row}/{col}.jpg",
+      "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+    },
+    "applied_warp": {
+      "rotation_deg": -12.0,
+      "scale": 0.95,
+      "shift_x": 16.0,
+      "shift_y": -11.0,
+      "tilt": 0.25
+    },
+    "H_truth": [
+      [
+        1.0163079623739255,
+        0.20701527970332687,
+        46.7060915735306
+      ],
+      [
+        -0.2893658900422654,
+        0.9643966208542082,
+        262.81878264191306
+      ],
+      [
+        -0.0002729576251837608,
+        -0.0002544831977377449,
+        1.0186987250275559
+      ]
+    ],
+    "source_size_px": [
+      838,
+      837
+    ],
+    "reference_size_px": [
+      1165,
+      1165
+    ],
+    "scale_ratio": 1.0,
+    "site": "Tycho Crater",
+    "site_description": "85 km young crater with the Moon's most prominent ray system."
+  },
+  "mode2": {
+    "site": "Aristarchus Plateau",
+    "site_description": "Brightest large feature on the Moon; volcanic plateau.",
+    "basemap_image": "mode2_aristarchus_basemap.png",
+    "basemap": {
+      "product_key": "wac_basemap",
+      "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+      "instrument": "LROC Wide Angle Camera",
+      "mission": "Lunar Reconnaissance Orbiter",
+      "agency": "NASA/ASU",
+      "kind": "optical",
+      "chandrayaan2_analog": "Reference basemap",
+      "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+      "zoom": 7,
+      "resolution_m_per_px": 166.571,
+      "bbox_deg": {
+        "lon_min": -49.690000000000005,
+        "lon_max": -45.29,
+        "lat_min": 21.53,
+        "lat_max": 25.93
+      },
+      "center_deg": {
+        "lat": 23.73,
+        "lon": -47.49
+      },
+      "span_deg": 4.4,
+      "size_px": [
+        801,
+        801
+      ],
+      "tiles_returned": "16/16",
+      "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/7/{row}/{col}.jpg",
+      "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+    },
+    "sensors": {
+      "ohrc": {
+        "image": "mode2_aristarchus_ohrc.png",
+        "label": "High-resolution optical",
+        "analog": "OHRC (0.25 m)",
+        "meta": {
+          "product_key": "kaguya_tc",
+          "layer": "Kaguya_TCortho_Mosaic_Global_4096ppd",
+          "instrument": "Terrain Camera (TC)",
+          "mission": "Kaguya / SELENE",
+          "agency": "JAXA",
+          "kind": "optical",
+          "chandrayaan2_analog": "TMC-2 (5 m)",
+          "note": "Global orthorectified Terrain Camera mosaic \u2014 a stereo mapping camera, like TMC-2.",
+          "zoom": 8,
+          "resolution_m_per_px": 83.286,
+          "bbox_deg": {
+            "lon_min": -48.79,
+            "lon_max": -46.190000000000005,
+            "lat_min": 22.43,
+            "lat_max": 25.03
+          },
+          "center_deg": {
+            "lat": 23.73,
+            "lon": -47.49
+          },
+          "span_deg": 2.6,
+          "size_px": [
+            947,
+            946
+          ],
+          "tiles_returned": "25/25",
+          "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Kaguya_TCortho_Mosaic_Global_4096ppd/1.0.0/default/default028mm/8/{row}/{col}.png",
+          "credit": "JAXA \u2014 Kaguya / SELENE / Terrain Camera (TC), via NASA Solar System Treks (public domain)"
+        },
+        "applied_warp": {
+          "rotation_deg": 10.0,
+          "scale": 0.96,
+          "shift_x": -14.0,
+          "shift_y": 9.0,
+          "tilt": 0.2
+        },
+        "H_truth": [
+          [
+            0.46305092684497334,
+            -0.10946516140560048,
+            207.3192300967536
+          ],
+          [
+            0.0639316007732287,
+            0.5030711610903611,
+            110.89924982685119
+          ],
+          [
+            -0.00023826223969165004,
+            -9.141483559628196e-05,
+            0.9944340085307941
+          ]
+        ],
+        "size_px": [
+          947,
+          946
+        ]
+      },
+      "tmc2": {
+        "image": "mode2_aristarchus_tmc2.png",
+        "label": "Terrain / topography",
+        "analog": "TMC-2 (5 m)",
+        "meta": {
+          "product_key": "lola_hillshade",
+          "layer": "LRO_LOLAKaguya_ClrHillshade_60N60S_512ppd",
+          "instrument": "LOLA + Kaguya TC merged DEM",
+          "mission": "LRO / Kaguya",
+          "agency": "NASA/JAXA",
+          "kind": "topography",
+          "chandrayaan2_analog": "Terrain context",
+          "note": "Colourised hillshade of the merged laser-altimeter and stereo DEM. Laser topography vs optical imagery is a genuinely cross-modal pair.",
+          "zoom": 8,
+          "resolution_m_per_px": 83.286,
+          "bbox_deg": {
+            "lon_min": -49.09,
+            "lon_max": -45.89,
+            "lat_min": 22.13,
+            "lat_max": 25.330000000000002
+          },
+          "center_deg": {
+            "lat": 23.73,
+            "lon": -47.49
+          },
+          "span_deg": 3.2,
+          "size_px": [
+            1165,
+            1165
+          ],
+          "tiles_returned": "30/30",
+          "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_LOLAKaguya_ClrHillshade_60N60S_512ppd/1.0.0/default/default028mm/8/{row}/{col}.png",
+          "credit": "NASA/JAXA \u2014 LRO / Kaguya / LOLA + Kaguya TC merged DEM, via NASA Solar System Treks (public domain)"
+        },
+        "applied_warp": {
+          "rotation_deg": -8.0,
+          "scale": 1.03,
+          "shift_x": 12.0,
+          "shift_y": 13.0,
+          "tilt": 0.0
+        },
+        "H_truth": [
+          [
+            0.48075016644602475,
+            0.06756502967563792,
+            74.45905087599597
+          ],
+          [
+            -0.06756502967563803,
+            0.4807501664460254,
+            154.38068602355867
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "size_px": [
+          1165,
+          1165
+        ]
+      },
+      "iirs": {
+        "image": "mode2_aristarchus_iirs.png",
+        "label": "Spectral mineral map",
+        "analog": "IIRS (80 m)",
+        "meta": {
+          "product_key": "clementine_feo",
+          "layer": "Clem_UVVIS_FeO_Clr_Global_152ppd",
+          "instrument": "UVVIS multispectral camera",
+          "mission": "Clementine",
+          "agency": "NASA/USGS",
+          "kind": "spectral",
+          "chandrayaan2_analog": "IIRS (80 m)",
+          "note": "Iron abundance (FeO wt%) derived from multispectral reflectance \u2014 a mineral map.",
+          "zoom": 6,
+          "resolution_m_per_px": 333.142,
+          "bbox_deg": {
+            "lon_min": -49.59,
+            "lon_max": -45.39,
+            "lat_min": 21.63,
+            "lat_max": 25.830000000000002
+          },
+          "center_deg": {
+            "lat": 23.73,
+            "lon": -47.49
+          },
+          "span_deg": 4.2,
+          "size_px": [
+            383,
+            382
+          ],
+          "tiles_returned": "6/6",
+          "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Clem_UVVIS_FeO_Clr_Global_152ppd/1.0.0/default/default028mm/6/{row}/{col}.png",
+          "credit": "NASA/USGS \u2014 Clementine / UVVIS multispectral camera, via NASA Solar System Treks (public domain)"
+        },
+        "applied_warp": {
+          "rotation_deg": 6.0,
+          "scale": 0.97,
+          "shift_x": -8.0,
+          "shift_y": -6.0,
+          "tilt": 0.0
+        },
+        "H_truth": [
+          [
+            2.046788511992791,
+            -0.2151261413035742,
+            64.7126441904841
+          ],
+          [
+            0.215689298741542,
+            2.052146597102723,
+            -18.726106783076677
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "size_px": [
+          383,
+          382
+        ]
+      }
+    }
+  },
+  "gallery": [
+    {
+      "source_image": "gallery_copernicus_kaguya_wac_source.png",
+      "reference_image": "gallery_copernicus_kaguya_wac_reference.png",
+      "source": {
+        "product_key": "kaguya_tc",
+        "layer": "Kaguya_TCortho_Mosaic_Global_4096ppd",
+        "instrument": "Terrain Camera (TC)",
+        "mission": "Kaguya / SELENE",
+        "agency": "JAXA",
+        "kind": "optical",
+        "chandrayaan2_analog": "TMC-2 (5 m)",
+        "note": "Global orthorectified Terrain Camera mosaic \u2014 a stereo mapping camera, like TMC-2.",
+        "zoom": 8,
+        "resolution_m_per_px": 83.286,
+        "bbox_deg": {
+          "lon_min": -21.38,
+          "lon_max": -18.779999999999998,
+          "lat_min": 8.319999999999999,
+          "lat_max": 10.92
+        },
+        "center_deg": {
+          "lat": 9.62,
+          "lon": -20.08
+        },
+        "span_deg": 2.6,
+        "size_px": [
+          946,
+          947
+        ],
+        "tiles_returned": "25/25",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Kaguya_TCortho_Mosaic_Global_4096ppd/1.0.0/default/default028mm/8/{row}/{col}.png",
+        "credit": "JAXA \u2014 Kaguya / SELENE / Terrain Camera (TC), via NASA Solar System Treks (public domain)"
+      },
+      "reference": {
+        "product_key": "wac_basemap",
+        "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+        "instrument": "LROC Wide Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "Reference basemap",
+        "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+        "zoom": 8,
+        "resolution_m_per_px": 83.286,
+        "bbox_deg": {
+          "lon_min": -21.88,
+          "lon_max": -18.279999999999998,
+          "lat_min": 7.819999999999999,
+          "lat_max": 11.42
+        },
+        "center_deg": {
+          "lat": 9.62,
+          "lon": -20.08
+        },
+        "span_deg": 3.6,
+        "size_px": [
+          1310,
+          1311
+        ],
+        "tiles_returned": "42/42",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/8/{row}/{col}.jpg",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "applied_warp": {
+        "rotation_deg": 15.0,
+        "scale": 0.94,
+        "shift_x": -16.0,
+        "shift_y": 12.0,
+        "tilt": 0.25
+      },
+      "H_truth": [
+        [
+          0.9283700003456569,
+          -0.30373650094341514,
+          315.16581754171915
+        ],
+        [
+          0.2656735013589897,
+          1.0246534889255743,
+          30.514950837979644
+        ],
+        [
+          -0.0003113509097684861,
+          -8.890839029964098e-05,
+          0.9878769910455616
+        ]
+      ],
+      "source_size_px": [
+        946,
+        947
+      ],
+      "reference_size_px": [
+        1310,
+        1311
+      ],
+      "scale_ratio": 1.0,
+      "key": "copernicus_kaguya_wac",
+      "name": "Copernicus \u2014 Kaguya TC to LRO WAC",
+      "description": "93 km terraced crater. A JAXA Kaguya optical patch localised inside a NASA LRO global mosaic.",
+      "site": "Copernicus Crater"
+    },
+    {
+      "source_image": "gallery_apollo11_nac_source.png",
+      "reference_image": "gallery_apollo11_nac_reference.png",
+      "source": {
+        "product_key": "nac_apollo11",
+        "layer": "LRO_NAC_Apollo11_Mosaic_p",
+        "instrument": "LROC Narrow Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "OHRC (0.25 m)",
+        "note": "Controlled NAC mosaic of the Apollo 11 landing site (Mare Tranquillitatis).",
+        "zoom": 14,
+        "resolution_m_per_px": 1.301,
+        "bbox_deg": {
+          "lon_min": 23.458,
+          "lon_max": 23.488,
+          "lat_min": 0.659,
+          "lat_max": 0.6890000000000001
+        },
+        "center_deg": {
+          "lat": 0.674,
+          "lon": 23.473
+        },
+        "span_deg": 0.03,
+        "size_px": [
+          699,
+          699
+        ],
+        "tiles_returned": "12/12",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_NAC_Apollo11_Mosaic_p/1.0.0/default/default028mm/14/{row}/{col}.png",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Narrow Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "reference": {
+        "product_key": "nac_apollo11",
+        "layer": "LRO_NAC_Apollo11_Mosaic_p",
+        "instrument": "LROC Narrow Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "OHRC (0.25 m)",
+        "note": "Controlled NAC mosaic of the Apollo 11 landing site (Mare Tranquillitatis).",
+        "zoom": 14,
+        "resolution_m_per_px": 1.301,
+        "bbox_deg": {
+          "lon_min": 23.451999999999998,
+          "lon_max": 23.494,
+          "lat_min": 0.653,
+          "lat_max": 0.6950000000000001
+        },
+        "center_deg": {
+          "lat": 0.674,
+          "lon": 23.473
+        },
+        "span_deg": 0.042,
+        "size_px": [
+          979,
+          979
+        ],
+        "tiles_returned": "25/25",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_NAC_Apollo11_Mosaic_p/1.0.0/default/default028mm/14/{row}/{col}.png",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Narrow Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "applied_warp": {
+        "rotation_deg": -11.0,
+        "scale": 0.95,
+        "shift_x": 14.0,
+        "shift_y": -10.0,
+        "tilt": 0.2
+      },
+      "H_truth": [
+        [
+          1.021646693862861,
+          0.19008192012140987,
+          46.20570249968233
+        ],
+        [
+          -0.2570176969681512,
+          0.9832800464237776,
+          214.74341128193998
+        ],
+        [
+          -0.00026505559177661625,
+          -0.0002383537027941356,
+          1.014886887680525
+        ]
+      ],
+      "source_size_px": [
+        699,
+        699
+      ],
+      "reference_size_px": [
+        979,
+        979
+      ],
+      "scale_ratio": 1.0,
+      "key": "apollo11_nac",
+      "name": "Apollo 11 \u2014 LROC NAC sub-metre mosaic",
+      "description": "Tranquility Base at 1.3 m/px \u2014 the closest available analogue to OHRC's 0.25 m detail.",
+      "site": "Apollo 11 \u2014 Tranquility Base"
+    },
+    {
+      "source_image": "gallery_aristarchus_feo_wac_source.png",
+      "reference_image": "gallery_aristarchus_feo_wac_reference.png",
+      "source": {
+        "product_key": "clementine_feo",
+        "layer": "Clem_UVVIS_FeO_Clr_Global_152ppd",
+        "instrument": "UVVIS multispectral camera",
+        "mission": "Clementine",
+        "agency": "NASA/USGS",
+        "kind": "spectral",
+        "chandrayaan2_analog": "IIRS (80 m)",
+        "note": "Iron abundance (FeO wt%) derived from multispectral reflectance \u2014 a mineral map.",
+        "zoom": 6,
+        "resolution_m_per_px": 333.142,
+        "bbox_deg": {
+          "lon_min": -49.59,
+          "lon_max": -45.39,
+          "lat_min": 21.63,
+          "lat_max": 25.830000000000002
+        },
+        "center_deg": {
+          "lat": 23.73,
+          "lon": -47.49
+        },
+        "span_deg": 4.2,
+        "size_px": [
+          383,
+          382
+        ],
+        "tiles_returned": "6/6",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Clem_UVVIS_FeO_Clr_Global_152ppd/1.0.0/default/default028mm/6/{row}/{col}.png",
+        "credit": "NASA/USGS \u2014 Clementine / UVVIS multispectral camera, via NASA Solar System Treks (public domain)"
+      },
+      "reference": {
+        "product_key": "wac_basemap",
+        "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+        "instrument": "LROC Wide Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "Reference basemap",
+        "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+        "zoom": 7,
+        "resolution_m_per_px": 166.571,
+        "bbox_deg": {
+          "lon_min": -49.99,
+          "lon_max": -44.99,
+          "lat_min": 21.23,
+          "lat_max": 26.23
+        },
+        "center_deg": {
+          "lat": 23.73,
+          "lon": -47.49
+        },
+        "span_deg": 5.0,
+        "size_px": [
+          910,
+          910
+        ],
+        "tiles_returned": "20/20",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/7/{row}/{col}.jpg",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "applied_warp": {
+        "rotation_deg": 10.0,
+        "scale": 0.96,
+        "shift_x": 9.0,
+        "shift_y": 7.0,
+        "tilt": 0.0
+      },
+      "H_truth": [
+        [
+          2.0473973194150683,
+          -0.3610113876430636,
+          115.97709221060535
+        ],
+        [
+          0.361956443631658,
+          2.052756998261705,
+          -24.018152603965007
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_size_px": [
+        383,
+        382
+      ],
+      "reference_size_px": [
+        910,
+        910
+      ],
+      "scale_ratio": 0.5,
+      "key": "aristarchus_feo_wac",
+      "name": "Aristarchus \u2014 Clementine iron map to LRO WAC",
+      "description": "The hardest modality gap: a false-colour FeO abundance map registered onto grey optical imagery.",
+      "site": "Aristarchus Plateau"
+    },
+    {
+      "source_image": "gallery_tycho_lola_wac_source.png",
+      "reference_image": "gallery_tycho_lola_wac_reference.png",
+      "source": {
+        "product_key": "lola_hillshade",
+        "layer": "LRO_LOLAKaguya_ClrHillshade_60N60S_512ppd",
+        "instrument": "LOLA + Kaguya TC merged DEM",
+        "mission": "LRO / Kaguya",
+        "agency": "NASA/JAXA",
+        "kind": "topography",
+        "chandrayaan2_analog": "Terrain context",
+        "note": "Colourised hillshade of the merged laser-altimeter and stereo DEM. Laser topography vs optical imagery is a genuinely cross-modal pair.",
+        "zoom": 9,
+        "resolution_m_per_px": 41.643,
+        "bbox_deg": {
+          "lon_min": -12.26,
+          "lon_max": -10.459999999999999,
+          "lat_min": -44.21,
+          "lat_max": -42.410000000000004
+        },
+        "center_deg": {
+          "lat": -43.31,
+          "lon": -11.36
+        },
+        "span_deg": 1.8,
+        "size_px": [
+          1310,
+          1311
+        ],
+        "tiles_returned": "36/36",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_LOLAKaguya_ClrHillshade_60N60S_512ppd/1.0.0/default/default028mm/9/{row}/{col}.png",
+        "credit": "NASA/JAXA \u2014 LRO / Kaguya / LOLA + Kaguya TC merged DEM, via NASA Solar System Treks (public domain)"
+      },
+      "reference": {
+        "product_key": "wac_basemap",
+        "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+        "instrument": "LROC Wide Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "Reference basemap",
+        "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+        "zoom": 8,
+        "resolution_m_per_px": 83.286,
+        "bbox_deg": {
+          "lon_min": -12.66,
+          "lon_max": -10.059999999999999,
+          "lat_min": -44.61,
+          "lat_max": -42.010000000000005
+        },
+        "center_deg": {
+          "lat": -43.31,
+          "lon": -11.36
+        },
+        "span_deg": 2.6,
+        "size_px": [
+          946,
+          947
+        ],
+        "tiles_returned": "25/25",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/8/{row}/{col}.jpg",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "applied_warp": {
+        "rotation_deg": -13.0,
+        "scale": 1.02,
+        "shift_x": -11.0,
+        "shift_y": 14.0,
+        "tilt": 0.2
+      },
+      "H_truth": [
+        [
+          0.4660401777998217,
+          0.09913846524331923,
+          91.80769225561431
+        ],
+        [
+          -0.13858036740218413,
+          0.450449258480371,
+          225.1465328055157
+        ],
+        [
+          -0.00012590754493625522,
+          -0.00012135190534262431,
+          1.0020082410050304
+        ]
+      ],
+      "source_size_px": [
+        1310,
+        1311
+      ],
+      "reference_size_px": [
+        946,
+        947
+      ],
+      "scale_ratio": 2.0,
+      "key": "tycho_lola_wac",
+      "name": "Tycho \u2014 LOLA topography to LRO WAC",
+      "description": "Laser-altimeter shaded relief onto camera imagery \u2014 cross-modal in the strictest sense.",
+      "site": "Tycho Crater"
+    },
+    {
+      "source_image": "gallery_marius_kaguya_wac_source.png",
+      "reference_image": "gallery_marius_kaguya_wac_reference.png",
+      "source": {
+        "product_key": "kaguya_tc",
+        "layer": "Kaguya_TCortho_Mosaic_Global_4096ppd",
+        "instrument": "Terrain Camera (TC)",
+        "mission": "Kaguya / SELENE",
+        "agency": "JAXA",
+        "kind": "optical",
+        "chandrayaan2_analog": "TMC-2 (5 m)",
+        "note": "Global orthorectified Terrain Camera mosaic \u2014 a stereo mapping camera, like TMC-2.",
+        "zoom": 8,
+        "resolution_m_per_px": 83.286,
+        "bbox_deg": {
+          "lon_min": -57.5,
+          "lon_max": -55.5,
+          "lat_min": 12.1,
+          "lat_max": 14.1
+        },
+        "center_deg": {
+          "lat": 13.1,
+          "lon": -56.5
+        },
+        "span_deg": 2.0,
+        "size_px": [
+          728,
+          729
+        ],
+        "tiles_returned": "16/16",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/Kaguya_TCortho_Mosaic_Global_4096ppd/1.0.0/default/default028mm/8/{row}/{col}.png",
+        "credit": "JAXA \u2014 Kaguya / SELENE / Terrain Camera (TC), via NASA Solar System Treks (public domain)"
+      },
+      "reference": {
+        "product_key": "wac_basemap",
+        "layer": "LRO_WAC_Mosaic_Global_303ppd_v02",
+        "instrument": "LROC Wide Angle Camera",
+        "mission": "Lunar Reconnaissance Orbiter",
+        "agency": "NASA/ASU",
+        "kind": "optical",
+        "chandrayaan2_analog": "Reference basemap",
+        "note": "Global monochrome morphology mosaic from >15,000 WAC frames.",
+        "zoom": 8,
+        "resolution_m_per_px": 83.286,
+        "bbox_deg": {
+          "lon_min": -57.9,
+          "lon_max": -55.1,
+          "lat_min": 11.7,
+          "lat_max": 14.5
+        },
+        "center_deg": {
+          "lat": 13.1,
+          "lon": -56.5
+        },
+        "span_deg": 2.8,
+        "size_px": [
+          1020,
+          1019
+        ],
+        "tiles_returned": "25/25",
+        "source_url_template": "https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/8/{row}/{col}.jpg",
+        "credit": "NASA/ASU \u2014 Lunar Reconnaissance Orbiter / LROC Wide Angle Camera, via NASA Solar System Treks (public domain)"
+      },
+      "applied_warp": {
+        "rotation_deg": 9.0,
+        "scale": 0.97,
+        "shift_x": 13.0,
+        "shift_y": -9.0,
+        "tilt": 0.0
+      },
+      "H_truth": [
+        [
+          1.0190346455346437,
+          -0.16139923200431677,
+          183.20136561097394
+        ],
+        [
+          0.16101981639665694,
+          1.01663910966709,
+          87.38032573180988
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_size_px": [
+        728,
+        729
+      ],
+      "reference_size_px": [
+        1020,
+        1019
+      ],
+      "scale_ratio": 1.0,
+      "key": "marius_kaguya_wac",
+      "name": "Marius Hills \u2014 volcanic dome field",
+      "description": "Low-relief volcanic terrain \u2014 few sharp corners, a deliberately harder feature-matching case.",
+      "site": "Marius Hills"
+    }
+  ],
+  "_files": [
+    "mode1_tycho_source.png",
+    "mode1_tycho_reference.png",
+    "mode2_aristarchus_basemap.png",
+    "mode2_aristarchus_ohrc.png",
+    "mode2_aristarchus_tmc2.png",
+    "mode2_aristarchus_iirs.png",
+    "gallery_copernicus_kaguya_wac_source.png",
+    "gallery_copernicus_kaguya_wac_reference.png",
+    "gallery_apollo11_nac_source.png",
+    "gallery_apollo11_nac_reference.png",
+    "gallery_aristarchus_feo_wac_source.png",
+    "gallery_aristarchus_feo_wac_reference.png",
+    "gallery_tycho_lola_wac_source.png",
+    "gallery_tycho_lola_wac_reference.png",
+    "gallery_marius_kaguya_wac_source.png",
+    "gallery_marius_kaguya_wac_reference.png"
+  ]
+}

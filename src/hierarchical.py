@@ -68,6 +68,8 @@ class HierarchicalMatcher:
             match_result["source_keypoints"],
             match_result["reference_keypoints"],
             threshold=ransac_threshold,
+            src_shape=source.shape,
+            ref_shape=reference.shape,
         )
         H = ransac_result["homography"]
         if H is None:

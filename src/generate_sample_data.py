@@ -62,7 +62,7 @@ def create_lunar_test_pair(
     Applies known perspective warp + illumination shift.
     """
     os.makedirs(save_dir, exist_ok=True)
-    # Distinct filenames: generate_sensor_suite() also writes a
+    # Distinct filenames so this control pair never collides with a
     # "lunar_reference_basemap.png" from a *different* surface (seed 42), so
     # sharing that name orphaned this pair's source image.
     ref_path = os.path.join(save_dir, "lunar_demo_reference.png")

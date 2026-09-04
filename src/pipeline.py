@@ -139,7 +139,8 @@ class LunarRegistrationPipeline:
             _step(4, f"RANSAC homography estimation (thresh={ransac_thresh or 'default'} px)")
             verify_result = verify_matches(
                 match_result, source_prep.shape,
-                ransac_threshold=ransac_thresh
+                ransac_threshold=ransac_thresh,
+                reference_shape=reference_prep.shape,
             )
             H = verify_result["homography"]
             print(f"      Verified {verify_result['num_inliers']} inliers "

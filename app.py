@@ -26,10 +26,10 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from src.config import DEVICE, MODEL_SIZE, get_model_config
+from src.build_demo_data import build as build_demo_data
+from src.config import DEVICE, MODEL_SIZE, REAL_DIR, get_model_config
 from src.data_loader import load_image
 from src.generate_sample_data import create_lunar_test_pair, load_demo_ground_truth
-from src.generate_sensor_suite import generate_sensor_suite, load_sensor_suite_ground_truth
 from src.pipeline import LunarRegistrationPipeline
 from src.registration import create_blended_overlay, warp_image
 from src.visualize import draw_matches_side_by_side
@@ -181,17 +181,39 @@ def load_pipeline():
     return LunarRegistrationPipeline()
 
 
-@st.cache_resource(show_spinner="🌙 Preparing demo datasets…")
+@st.cache_resource(show_spinner="Preparing lunar datasets — real LRO / Kaguya / Clementine imagery…")
 def prepare_datasets():
-    suite = generate_sensor_suite()
-    demo_src, demo_ref = create_lunar_test_pair()
-    return {**suite, "demo_src": demo_src, "demo_ref": demo_ref,
-            "demo_gt": load_demo_ground_truth(),
-            "suite_gt": load_sensor_suite_ground_truth() or {}}
+    """
+    Real spacecraft imagery is the primary dataset. It is downloaded once from
+    NASA Solar System Treks and cached on disk; the synthetic pair is retained
+    only as a same-source control (see docs/BENCHMARKS.md).
+    """
+    data = {"real": None, "real_error": None}
+    try:
+        data["real"] = build_demo_data(force=False)
+    except Exception as e:  # noqa: BLE001 — the app must still start offline
+        data["real_error"] = f"{type(e).__name__}: {e}"
+
+    data["demo_src"], data["demo_ref"] = create_lunar_test_pair()
+    data["demo_gt"] = load_demo_ground_truth()
+    return data
+
+
+def real_path(rel):
+    return os.path.join(REAL_DIR, rel)
+
+
+def gt_from(entry, src_key="source_size_px", ref_key="reference_size_px"):
+    """Package a manifest ground-truth record for attach_ground_truth()."""
+    if not entry or "H_truth" not in entry:
+        return None
+    return {"H": np.asarray(entry["H_truth"], dtype=np.float64),
+            "src_size": tuple(entry[src_key]), "ref_size": tuple(entry[ref_key])}
 
 
 pipeline = load_pipeline()
 DATA = prepare_datasets()
+REAL = (DATA.get("real") or {})
 CFG = get_model_config()
 
 
@@ -300,15 +322,38 @@ def ground_truth_error(H_est, H_gt, shape, n=25, margin=0.1):
 
 
 def attach_ground_truth(results, gt):
-    """gt = (H_src_to_ref, (h, w)) or None. Adds gt_rmse / gt_max to the report when the shapes line up."""
+    """
+    Add ground-truth error to the report.
+
+    `gt` carries the true source->reference homography together with the pixel
+    dimensions it was defined on. The pipeline downsamples large inputs, so the
+    matrix is rebased into the working resolution before comparison:
+
+        H_working = S_ref . H_truth . S_source⁻¹
+
+    Skipping this step would compare matrices in two different pixel frames and
+    report a meaningless error.
+    """
     if results is None or not gt or results.get("homography") is None:
         return results
-    H_gt, shape = gt
-    if tuple(results["source_raw"].shape[:2]) != tuple(shape):
-        return results
-    g_rmse, g_max = ground_truth_error(results["homography"], H_gt, shape)
-    results["report"]["gt_rmse"] = g_rmse
-    results["report"]["gt_max"] = g_max
+    try:
+        H_gt = np.asarray(gt["H"], dtype=np.float64)
+        src_w, src_h = gt["src_size"]
+        ref_w, ref_h = gt["ref_size"]
+        sh, sw = results["source_raw"].shape[:2]
+        rh, rw = results["reference_raw"].shape[:2]
+
+        S_src = np.diag([src_w / sw, src_h / sh, 1.0])   # working source -> original
+        S_ref = np.diag([rw / ref_w, rh / ref_h, 1.0])   # original ref -> working ref
+        H_working = S_ref @ H_gt @ S_src
+
+        g_rmse, g_max = ground_truth_error(results["homography"], H_working, (sh, sw))
+        if not (np.isfinite(g_rmse) and np.isfinite(g_max)):
+            return results
+        results["report"]["gt_rmse"] = g_rmse
+        results["report"]["gt_max"] = g_max
+    except Exception:  # noqa: BLE001 — a metric must never break the run
+        pass
     return results
 
 
@@ -755,23 +800,33 @@ st.markdown(f"""
 # ═══════════════════════════════════════════════════════════════════════════
 # MODE 1 — QUICK DEMO
 # ═══════════════════════════════════════════════════════════════════════════
-REAL_QUICK_PAIR = ("data/real/real_isro_ohrc_patch_source.png", "data/real/real_isro_ohrc_patch_reference.png")
-
 if "Quick Demo" in selected_mode:
-    if all(os.path.exists(p) for p in REAL_QUICK_PAIR):
-        q_src, q_ref = REAL_QUICK_PAIR
-        q_gt = None
-        q_label = "Chandrayaan-2 OHRC patch (0.25 m)"
-        q_desc = "A real OHRC tile from ISRO PRADAN registered to a rotated, rescaled reference view."
+    m1 = REAL.get("mode1")
+    if m1:
+        q_src, q_ref = real_path(m1["source_image"]), real_path(m1["reference_image"])
+        q_gt = gt_from(m1)
+        src_m, ref_m = m1["source"], m1["reference"]
+        q_label = f"{m1['site']} — {src_m['instrument']} to {ref_m['instrument']}"
+        q_desc = (
+            f"Real spacecraft imagery. The moving image is a <b>{src_m['mission']} "
+            f"{src_m['instrument']}</b> patch at {src_m['resolution_m_per_px']:.0f} m/px; the fixed "
+            f"reference is the <b>{ref_m['mission']} {ref_m['instrument']}</b> global mosaic at "
+            f"{ref_m['resolution_m_per_px']:.0f} m/px. {m1['site_description']} "
+            f"A documented pointing error ({m1['applied_warp']['rotation_deg']:+.0f}° rotation, "
+            f"{m1['applied_warp']['scale']:.2f}x scale, projective tilt) is applied on top of the "
+            f"real difference in resolution and footprint."
+        )
     else:
         q_src, q_ref = DATA["demo_src"], DATA["demo_ref"]
         q_gt = DATA["demo_gt"]
-        q_label = "Synthetic lunar pair"
-        q_desc = ("Procedurally generated crater field with a 18.5° rotation, 0.88× scale, 35/−20 px shift, "
-                  "projective tilt and a 45° Sun-azimuth illumination change between the two views. "
-                  "Because the warp is known exactly, the scorecard also reports error against ground truth.")
+        q_label = "Synthetic control pair"
+        q_desc = ("Real imagery could not be prepared, so this is the synthetic control pair. "
+                  "Check the network connection and restart to fetch the spacecraft datasets.")
 
-    card("01", f"Quick demo — {q_label}", q_desc + " Run the registration to align the moving image onto the fixed reference and score it.")
+    card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto the "
+                                     "fixed reference and score it against the known transform.")
+    if DATA.get("real_error"):
+        st.warning(f"Real imagery unavailable ({DATA['real_error']}) — falling back to the synthetic control pair.")
 
     c1, c2 = st.columns(2, gap="medium")
     c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
@@ -786,111 +841,173 @@ if "Quick Demo" in selected_mode:
 # MODE 2 — 3-SENSOR FUSION
 # ═══════════════════════════════════════════════════════════════════════════
 elif "Multi-Sensor" in selected_mode:
-    card("02", "Multi-sensor fusion",
-         "Co-registers simulated products of all three Chandrayaan-2 imagers — <b>OHRC 0.25 m</b> panchromatic, "
-         "<b>TMC-2 5 m</b> stereo terrain and <b>IIRS 80 m</b> hyperspectral mineral bands — onto one lunar basemap, "
-         "then lets you toggle the layers of the fused product.")
+    m2d = REAL.get("mode2")
+    if not m2d:
+        card("02", "Multi-sensor fusion", "Real spacecraft imagery is required for this workspace and "
+                                          "could not be prepared.")
+        st.error(f"Datasets unavailable: {DATA.get('real_error') or 'unknown error'}. "
+                 "This workspace needs the NASA Trek imagery — check connectivity and restart.")
+    else:
+        sensors = m2d["sensors"]
+        order = [k for k in ("ohrc", "tmc2", "iirs") if k in sensors]
+        card("02", "Multi-sensor fusion",
+             f"Co-registers three genuinely different instruments over <b>{m2d['site']}</b> onto one "
+             f"reference grid — an optical camera, a laser-altimeter terrain model and a spectral "
+             f"mineral map. Each stands in for one Chandrayaan-2 payload, and each arrives with its "
+             f"own resolution, modality and pointing error. {m2d['site_description']}")
 
-    st.markdown("**Reference basemap (fixed target)**")
-    st.image(load_image(DATA["basemap"]), caption="Lunar reference basemap — every sensor is aligned onto this grid", width="stretch")
+        base_meta = m2d["basemap"]
+        st.markdown("**Reference basemap (fixed target)**")
+        st.image(load_image(real_path(m2d["basemap_image"])),
+                 caption=f"{base_meta['mission']} {base_meta['instrument']} — "
+                         f"{base_meta['resolution_m_per_px']:.0f} m/px. Every sensor is aligned onto this grid.",
+                 width="stretch")
 
-    st.markdown("**Source products (moving)**")
-    s1, s2, s3 = st.columns(3, gap="medium")
-    s1.image(load_image(DATA["ohrc"]), caption="OHRC · 0.25 m · panchromatic", width="stretch")
-    s2.image(load_image(DATA["tmc2"]), caption="TMC-2 · 5 m · stereo RGB", width="stretch")
-    s3.image(load_image(DATA["iirs"]), caption="IIRS · 80 m · mineral false-colour", width="stretch")
+        st.markdown("**Source products (moving)**")
+        scols = st.columns(len(order), gap="medium")
+        for col, k in zip(scols, order):
+            s = sensors[k]
+            col.image(load_image(real_path(s["image"])),
+                      caption=f"{s['meta']['mission']} {s['meta']['instrument']} · "
+                              f"{s['meta']['resolution_m_per_px']:.0f} m/px · stands in for {s['analog']}",
+                      width="stretch")
 
-    if st.button("Run multi-sensor co-registration", type="primary", key="run_m2"):
-        settings = {**current_settings(), "enable_mc_dropout": False}
-        ref_img = load_image(DATA["basemap"])
-        out = {}
-        with st.status("Co-registering three sensors…", expanded=True) as status:
-            for name, k in (("OHRC", "ohrc"), ("TMC-2", "tmc2"), ("IIRS", "iirs")):
-                status.update(label=f"Registering {name} → basemap…")
-                try:
-                    r = pipeline.run(load_image(DATA[k]), ref_img, save_visuals=False, **settings)
-                except Exception as e:  # noqa: BLE001
-                    status.update(label=f"{name} failed", state="error")
-                    st.error(f"{name} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
-                    out = None
-                    break
-                r = attach_ground_truth(r, DATA["suite_gt"].get(k))
-                rep = r["report"]
-                gt_txt = f", ground-truth error {rep['gt_rmse']:.3f} px" if "gt_rmse" in rep else ""
-                st.write(f"**{name}** — {rep['inlier_match_count']} tie-points, inlier RMSE {rep['rmse']:.3f} px{gt_txt}, {rep['elapsed_time_sec']:.1f} s")
-                out[k] = r
-            if out is not None:
-                worst = max(out[k]["report"]["rmse"] for k in out)
-                status.update(label=f"All three sensors co-registered — worst-case inlier RMSE {worst:.3f} px", state="complete", expanded=False)
-                st.session_state["m2_results"] = {"ref_img": ref_img, "res": out, "settings": settings}
-            else:
-                st.session_state.pop("m2_results", None)
+        if st.button("Run multi-sensor co-registration", type="primary", key="run_m2"):
+            settings = {**current_settings(), "enable_mc_dropout": False}
+            ref_img = load_image(real_path(m2d["basemap_image"]))
+            out = {}
+            with st.status("Co-registering three sensors…", expanded=True) as status:
+                for k in order:
+                    s = sensors[k]
+                    nm = s["meta"]["instrument"]
+                    status.update(label=f"Registering {nm} onto the basemap…")
+                    try:
+                        r = pipeline.run(load_image(real_path(s["image"])), ref_img,
+                                         save_visuals=False, **settings)
+                    except Exception as e:  # noqa: BLE001
+                        status.update(label=f"{nm} failed", state="error")
+                        st.error(f"{nm} registration failed: `{type(e).__name__}: {e}`." + FAILURE_HINT)
+                        out = None
+                        break
+                    r = attach_ground_truth(r, gt_from(s, "size_px", "size_px") and
+                                            {"H": np.asarray(s["H_truth"], dtype=np.float64),
+                                             "src_size": tuple(s["size_px"]),
+                                             "ref_size": tuple(base_meta["size_px"])})
+                    rep = r["report"]
+                    if r["homography"] is None:
+                        st.write(f"**{nm}** — could not be registered "
+                                 f"({r['verify_result'].get('rejection_reason') or 'no valid transform'})")
+                    else:
+                        gt_txt = (f", ground-truth error {rep['gt_rmse']:.2f} px"
+                                  if "gt_rmse" in rep else "")
+                        st.write(f"**{nm}** — {rep['inlier_match_count']} tie-points, inlier RMSE "
+                                 f"{rep['rmse']:.3f} px{gt_txt}, {rep['elapsed_time_sec']:.1f} s")
+                    out[k] = r
+                if out is not None:
+                    done = [out[k] for k in out if out[k]["homography"] is not None]
+                    status.update(
+                        label=f"{len(done)}/{len(out)} sensors co-registered onto the basemap",
+                        state="complete" if len(done) == len(out) else "error", expanded=False)
+                    st.session_state["m2_results"] = {"ref_img": ref_img, "res": out, "settings": settings}
+                else:
+                    st.session_state.pop("m2_results", None)
 
-    if "m2_results" in st.session_state:
-        m2 = st.session_state["m2_results"]
-        if m2["settings"] != {**current_settings(), "enable_mc_dropout": False}:
-            st.info("Sidebar settings changed since this run — run again to apply them.")
-        ref_img, res = m2["ref_img"], m2["res"]
+        if "m2_results" in st.session_state:
+            m2 = st.session_state["m2_results"]
+            if m2["settings"] != {**current_settings(), "enable_mc_dropout": False}:
+                st.info("Sidebar settings changed since this run — run again to apply them.")
+            ref_img, res = m2["ref_img"], m2["res"]
+            keys = [k for k in order if k in res]
 
-        st.markdown("---")
-        st.header("Fused multi-sensor product")
-        st.caption("Toggle layers to see IIRS mineral signatures and TMC-2 terrain context land on the OHRC high-resolution base — all in one coordinate system.")
-        l1, l2, l3 = st.columns(3)
-        layer_ohrc = l1.checkbox("OHRC optical base (0.25 m)", value=True, key="layer_ohrc")
-        layer_tmc = l2.checkbox("TMC-2 terrain context (5 m)", value=True, key="layer_tmc")
-        layer_iirs = l3.checkbox("IIRS mineral / water-ice bands (80 m)", value=True, key="layer_iirs")
+            st.markdown("---")
+            st.header("Fused multi-sensor product")
+            st.caption("Toggle layers to see the spectral mineral map and the terrain model land on the "
+                       "high-resolution optical base — all resampled into one coordinate system.")
+            lcols = st.columns(len(keys))
+            layer_on = {}
+            for col, k in zip(lcols, keys):
+                s = sensors[k]
+                layer_on[k] = col.checkbox(f"{s['label']} ({s['meta']['instrument']})",
+                                           value=True, key=f"layer_{k}")
 
-        base_gray = res["ohrc"]["warped_source"] if layer_ohrc else ref_img.astype(np.float32) / 255.0
-        composite = cv2.cvtColor(base_gray.astype(np.float32), cv2.COLOR_GRAY2RGB) if base_gray.ndim == 2 else base_gray.astype(np.float32)
-        if layer_tmc and res["tmc2"]["homography"] is not None:
-            tmc_w = warp_image(load_image(DATA["tmc2"]), res["tmc2"]["homography"], ref_img.shape)
-            composite = cv2.addWeighted(composite, 0.6, tmc_w.astype(np.float32) / 255.0, 0.4, 0)
-        if layer_iirs and res["iirs"]["homography"] is not None:
-            iirs_w = warp_image(load_image(DATA["iirs"]), res["iirs"]["homography"], ref_img.shape)
-            composite = np.clip(composite * 0.5 + iirs_w.astype(np.float32) / 255.0 * 0.7, 0, 1)
+            composite = None
+            for k in keys:
+                if not layer_on[k] or res[k]["homography"] is None:
+                    continue
+                w = warp_image(load_image(real_path(sensors[k]["image"])),
+                               res[k]["homography"], ref_img.shape).astype(np.float32) / 255.0
+                if w.ndim == 2:
+                    w = cv2.cvtColor(w, cv2.COLOR_GRAY2RGB)
+                composite = w if composite is None else cv2.addWeighted(composite, 0.55, w, 0.55, 0)
+            if composite is None:
+                base = ref_img.astype(np.float32) / 255.0
+                composite = cv2.cvtColor(base, cv2.COLOR_GRAY2RGB) if base.ndim == 2 else base
+            composite = np.clip(composite, 0, 1)
 
-        v1, v2 = st.columns([3, 2], gap="large")
-        v1.image(composite, caption="Unified Chandrayaan-2 co-registered product", width="stretch")
-        with v2:
-            st.subheader("Per-sensor accuracy")
-            keys = ("ohrc", "tmc2", "iirs")
-            acc = {
-                "Sensor": ["OHRC (0.25 m)", "TMC-2 (5 m)", "IIRS (80 m)"],
-                "Inlier RMSE (px)": [f"{res[k]['report']['rmse']:.3f}" for k in keys],
-                "Inliers": [str(res[k]["report"]["inlier_match_count"]) for k in keys],
-                "Ratio": [f"{res[k]['report']['inlier_ratio']*100:.0f}%" for k in keys],
-                "Coverage": [f"{res[k]['report']['distribution_coverage']*100:.0f}%" for k in keys],
-            }
-            if all("gt_rmse" in res[k]["report"] for k in keys):
-                acc["GT error (px)"] = [f"{res[k]['report']['gt_rmse']:.3f}" for k in keys]
-            st.table(acc)
-            st.caption("Coverage = share of the 4×4 grid holding at least one verified tie-point (the uniform-distribution criterion). "
-                       "GT error = estimated transform vs the exact warp each simulated product was built with.")
+            v1, v2 = st.columns([3, 2], gap="large")
+            v1.image(composite, caption="Unified co-registered product", width="stretch")
+            with v2:
+                st.subheader("Per-sensor accuracy")
+                ok_keys = [k for k in keys if res[k]["homography"] is not None]
+                acc = {
+                    "Instrument": [sensors[k]["meta"]["instrument"] for k in ok_keys],
+                    "Stands in for": [sensors[k]["analog"] for k in ok_keys],
+                    "Inlier RMSE (px)": [f"{res[k]['report']['rmse']:.3f}" for k in ok_keys],
+                    "Inliers": [str(res[k]["report"]["inlier_match_count"]) for k in ok_keys],
+                    "Coverage": [f"{res[k]['report']['distribution_coverage']*100:.0f}%" for k in ok_keys],
+                }
+                if all("gt_rmse" in res[k]["report"] for k in ok_keys):
+                    acc["GT error (px)"] = [f"{res[k]['report']['gt_rmse']:.2f}" for k in ok_keys]
+                st.table(acc)
+                st.caption("Coverage = share of the 4x4 grid holding at least one verified tie-point. "
+                           "GT error compares the recovered transform with the one derived from each "
+                           "product's geographic footprint; on cross-mission pairs it also contains the "
+                           "real georeferencing offset between the two archives.")
 
-        with st.expander("Inspect a single sensor's full report"):
-            pick = st.radio("Sensor", ["OHRC", "TMC-2", "IIRS"], horizontal=True, key="m2_pick", label_visibility="collapsed")
-            render_results(res[{"OHRC": "ohrc", "TMC-2": "tmc2", "IIRS": "iirs"}[pick]], f"m2_{pick}")
+            with st.expander("Inspect a single sensor's full report"):
+                labels = {k: sensors[k]["meta"]["instrument"] for k in keys}
+                pick = st.radio("Sensor", [labels[k] for k in keys], horizontal=True,
+                                key="m2_pick", label_visibility="collapsed")
+                pick_key = next(k for k in keys if labels[k] == pick)
+                if res[pick_key]["homography"] is None:
+                    st.warning("This sensor did not produce a valid registration in the last run.")
+                else:
+                    render_results(res[pick_key], f"m2_{pick_key}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # MODE 3 — REGISTER ANY PAIR
 # ═══════════════════════════════════════════════════════════════════════════
 else:
-    EXAMPLE_PAIRS = [
-        {"name": "OHRC patch → reference (real ISRO)", "badge": "Real", "src": "data/real/real_isro_ohrc_patch_source.png",
-         "ref": "data/real/real_isro_ohrc_patch_reference.png", "desc": "Chandrayaan-2 OHRC 0.25 m tile from PRADAN."},
-        {"name": "Tycho — moving vs fixed (real)", "badge": "Real", "src": "data/real/real_tycho_source_moving.png",
-         "ref": "data/real/real_tycho_reference_fixed.png", "desc": "Lunar Orbiter Tycho crater with a known geometric offset."},
-        {"name": "Synthetic crater field — Sun-angle + viewpoint change", "badge": "Synthetic", "src": DATA["demo_src"],
-         "ref": DATA["demo_ref"], "desc": "18.5° rotation, 0.88× scale, projective tilt, 45° illumination shift. Known warp → ground-truth error.",
-         "gt": DATA["demo_gt"]},
-        {"name": "OHRC (0.25 m) → basemap", "badge": "Synthetic", "src": DATA["ohrc"], "ref": DATA["basemap"],
-         "desc": "Boulder-rich high-res tile onto the coarse reference.", "gt": DATA["suite_gt"].get("ohrc")},
-        {"name": "TMC-2 (5 m) → basemap", "badge": "Synthetic", "src": DATA["tmc2"], "ref": DATA["basemap"],
-         "desc": "Stereo RGB terrain product — a colour-to-grey cross-modal pair.", "gt": DATA["suite_gt"].get("tmc2")},
-        {"name": "IIRS (80 m) → basemap", "badge": "Synthetic", "src": DATA["iirs"], "ref": DATA["basemap"],
-         "desc": "Hyperspectral false-colour mineral map — the hardest modality gap.", "gt": DATA["suite_gt"].get("iirs")},
-    ]
+    # Short mission tags for the gallery chips — full names are too long to read
+    # at chip size and are shown in the caption anyway.
+    MISSION_TAG = {"Lunar Reconnaissance Orbiter": "LRO", "Kaguya / SELENE": "Kaguya",
+                   "Clementine": "Clementine", "LRO / Kaguya": "LRO + Kaguya"}
+
+    EXAMPLE_PAIRS = []
+    for g in REAL.get("gallery", []):
+        src_m, ref_m = g["source"], g["reference"]
+        EXAMPLE_PAIRS.append({
+            "name": g["name"],
+            "badge": MISSION_TAG.get(src_m["mission"], src_m["mission"].split(" /")[0]),
+            "src": real_path(g["source_image"]), "ref": real_path(g["reference_image"]),
+            "desc": f"{g['description']} {src_m['resolution_m_per_px']:.0f} m/px onto "
+                    f"{ref_m['resolution_m_per_px']:.0f} m/px.",
+            "gt": gt_from(g),
+        })
+    # Synthetic control: no cross-mission georeferencing offset, so it isolates
+    # the pipeline's own accuracy. See docs/BENCHMARKS.md.
+    EXAMPLE_PAIRS.append({
+        "name": "Synthetic control — Sun-angle and viewpoint change",
+        "badge": "Control", "src": DATA["demo_src"], "ref": DATA["demo_ref"],
+        "desc": "Procedurally generated: 18.5° rotation, 0.88x scale, projective tilt, 45° "
+                "illumination shift. Exact known warp with no georeferencing error — the "
+                "reference point for the pipeline's own accuracy.",
+        "gt": ({"H": np.asarray(DATA["demo_gt"][0], dtype=np.float64),
+                "src_size": (DATA["demo_gt"][1][1], DATA["demo_gt"][1][0]),
+                "ref_size": (DATA["demo_gt"][1][1], DATA["demo_gt"][1][0])}
+               if DATA.get("demo_gt") else None),
+    })
     EXAMPLE_PAIRS = [p for p in EXAMPLE_PAIRS if os.path.exists(p["src"]) and os.path.exists(p["ref"])]
 
     card("03", "Register any pair",
