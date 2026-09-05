@@ -224,8 +224,6 @@ def gt_from(entry, src_key="source_size_px", ref_key="reference_size_px"):
 pipeline = load_pipeline()
 DATA = prepare_datasets()
 REAL = (DATA.get("real") or {})
-ISRO = (DATA.get("isro") or {})
-ISRO_SETS = {d["key"]: d for d in ISRO.get("datasets", [])}
 CFG = get_model_config()
 
 
@@ -885,8 +883,8 @@ if "Quick Demo" in selected_mode:
         st.info(
             "**Why NASA/JAXA imagery, not Chandrayaan-2's own?** ISRO's PRADAN portal does "
             "not permit redistributing its products, so this demo substitutes public-domain "
-            "imagery of comparable resolution and modality. Real Chandrayaan-2 OHRC data is "
-            "used for validation below, when available."
+            "imagery of comparable resolution and modality. Real Chandrayaan-2 products can be "
+            "registered in **Register Any Pair**."
         )
     if DATA.get("real_error"):
         st.warning(f"Real imagery unavailable ({DATA['real_error']}) — "
@@ -900,44 +898,6 @@ if "Quick Demo" in selected_mode:
         run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
     show_stored("m1")
 
-    # ── Real Chandrayaan-2 validation (local only; never on the public VPS —
-    #    see docs/DATA.md §10 for why the data itself cannot be redistributed).
-    #    This is deliberately kept separate from the card above: it is a
-    #    self-consistency check (a real OHRC strip against a decimated copy of
-    #    itself, exact ground truth from the mission's own browse-decimation
-    #    ratio), not an alignment to an independent basemap. Conflating the two
-    #    would overstate what it demonstrates.
-    isro_self = ISRO_SETS.get("ohrc_scale")
-    if isro_self:
-        st.markdown("---")
-        with st.expander(f"Also validated: real Chandrayaan-2 {isro_self['payload']} data "
-                         f"(pipeline self-consistency)", expanded=False):
-            c = isro_self.get("center_deg") or {}
-            where = (f" acquired at {abs(c['lat']):.2f}°S, {c['lon']:.2f}°E — the lunar south "
-                     f"polar region Chandrayaan-2 targets." if c.get("lat") else "")
-            st.markdown(
-                f"This is **not** a basemap alignment — it registers a real "
-                f"{isro_self['payload']} strip{where} against a "
-                f"{isro_self['scale_ratio']:g}x decimated copy of the *same* acquisition, using "
-                f"the mission's own browse-decimation ratio. Because both images come from one "
-                f"strip, the true transform is known exactly, which is what makes this a clean "
-                f"test of the scale-bridging pipeline itself — independent of cross-sensor or "
-                f"cross-mission effects. Product `{isro_self.get('product','')}`."
-            )
-            ic1, ic2 = st.columns(2, gap="medium")
-            ic1.image(load_image(real_path(isro_self["source_image"])),
-                      caption=f"Source — {isro_self['payload']} at "
-                              f"{isro_self.get('source_gsd_m', 0):.2f} m/px", width="stretch")
-            ic2.image(load_image(real_path(isro_self["reference_image"])),
-                      caption=f"Reference — same strip, decimated to "
-                              f"{isro_self.get('reference_gsd_m', 0):.2f} m/px", width="stretch")
-            if st.button("Run self-consistency check", key="run_isro_self"):
-                run_and_store("isro_self", real_path(isro_self["source_image"]),
-                              real_path(isro_self["reference_image"]), isro_self["name"],
-                              gt=gt_from(isro_self),
-                              gsd={"source_gsd": isro_self.get("source_gsd_m"),
-                                   "reference_gsd": isro_self.get("reference_gsd_m")})
-            show_stored("isro_self")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -962,7 +922,7 @@ elif "Multi-Sensor" in selected_mode:
             "**Why stand-ins, not Chandrayaan-2 imagery?** ISRO's PRADAN portal does not permit "
             "redistributing its products, so this public workspace uses public-domain NASA/JAXA "
             "imagery matched to each payload's resolution and modality. The registration engine "
-            "is identical to the one validated locally on real Chandrayaan-2 OHRC data."
+            "is identical to the one used on real Chandrayaan-2 products."
         )
 
         base_meta = m2d["basemap"]
