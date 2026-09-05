@@ -139,7 +139,32 @@ rather than emitting a plausible-looking wrong answer.
 
 ---
 
-## Data
+## Real Chandrayaan-2 data
+
+Chandrayaan-2 products are ingested directly from ISRO PRADAN. `src/isro_pds4.py`
+parses the PDS4 label, memory-maps the strip so a 1.2 GB array is never loaded
+whole, and reads the geometry file that carries latitude and longitude per pixel.
+
+Measured on a real OHRC acquisition over the lunar south pole (−84.93°, 25.10°),
+registered against a 10× decimated copy of the same strip — the decimation ratio
+ISRO itself ships as the browse product:
+
+| | Result |
+|---|---|
+| Ground-truth error | **0.083 px** |
+| Verified tie-points | 496 of 499 |
+| Grid coverage | 100% |
+| Without scale bridging | 0.283 px |
+
+PRADAN's terms forbid redistribution, so nothing built from these products is
+committed or deployed; the app falls back to the public NASA/JAXA datasets when
+they are absent. See [docs/DATA.md §10](docs/DATA.md#10-real-chandrayaan-2-data).
+
+Near the pole a square patch of ground spans a 13:1 box in degrees, so both
+products are resampled onto a local metric grid before matching — an
+equirectangular frame stretches the terrain past recognition there.
+
+## Reference data
 
 Every bundled image is genuine lunar spacecraft data from
 [NASA Solar System Treks](https://trek.nasa.gov/moon/) — nothing is drawn or

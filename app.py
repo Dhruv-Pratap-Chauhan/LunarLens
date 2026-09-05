@@ -27,6 +27,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src.build_demo_data import build as build_demo_data
+from src.build_isro_data import build as build_isro_data
 from src.config import DEVICE, MODEL_SIZE, REAL_DIR, get_model_config
 from src.data_loader import load_image
 from src.generate_sample_data import create_lunar_test_pair, load_demo_ground_truth
@@ -194,6 +195,15 @@ def prepare_datasets():
     except Exception as e:  # noqa: BLE001 — the app must still start offline
         data["real_error"] = f"{type(e).__name__}: {e}"
 
+    # Real Chandrayaan-2 products, when the operator has them locally. PRADAN
+    # terms forbid redistribution, so these are never committed or deployed —
+    # the app falls back to the public NASA/JAXA datasets when absent.
+    data["isro"] = None
+    try:
+        data["isro"] = build_isro_data(force=False, verbose=False)
+    except Exception as e:  # noqa: BLE001 — optional data must never block startup
+        data["isro_error"] = f"{type(e).__name__}: {e}"
+
     data["demo_src"], data["demo_ref"] = create_lunar_test_pair()
     data["demo_gt"] = load_demo_ground_truth()
     return data
@@ -214,6 +224,8 @@ def gt_from(entry, src_key="source_size_px", ref_key="reference_size_px"):
 pipeline = load_pipeline()
 DATA = prepare_datasets()
 REAL = (DATA.get("real") or {})
+ISRO = (DATA.get("isro") or {})
+ISRO_SETS = {d["key"]: d for d in ISRO.get("datasets", [])}
 CFG = get_model_config()
 
 
@@ -366,7 +378,7 @@ def current_settings():
     }
 
 
-def run_with_status(src, ref, label, settings, progress_lines=True):
+def run_with_status(src, ref, label, settings, progress_lines=True, gsd=None):
     """
     Run the pipeline inside an st.status box that shows the six stages live.
     Returns the results dict, or None (after showing an error) on failure.
@@ -378,7 +390,9 @@ def run_with_status(src, ref, label, settings, progress_lines=True):
                 st.write(f"**{i}/{n}** {msg}")
 
         try:
-            results = pipeline.run(src, ref, save_visuals=False, progress_callback=on_progress, **settings)
+            results = pipeline.run(src, ref, save_visuals=False,
+                                   progress_callback=on_progress,
+                                   **(gsd or {}), **settings)
         except Exception as e:  # noqa: BLE001 — anything from torch/cv2 must become a UI message
             status.update(label="Registration failed", state="error", expanded=True)
             st.error(f"Pipeline error: `{type(e).__name__}: {e}`." + FAILURE_HINT)
@@ -395,9 +409,9 @@ def run_with_status(src, ref, label, settings, progress_lines=True):
     return results
 
 
-def run_and_store(key, src, ref, label, source_id=None, gt=None):
+def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None):
     settings = current_settings()
-    res = attach_ground_truth(run_with_status(src, ref, label, settings), gt)
+    res = attach_ground_truth(run_with_status(src, ref, label, settings, gsd=gsd), gt)
     if res is None:
         st.session_state.pop(f"{key}_results", None)
     else:
@@ -801,8 +815,36 @@ st.markdown(f"""
 # MODE 1 — QUICK DEMO
 # ═══════════════════════════════════════════════════════════════════════════
 if "Quick Demo" in selected_mode:
+    isro1 = ISRO_SETS.get("ohrc_scale") or (ISRO.get("datasets") or [None])[0]
     m1 = REAL.get("mode1")
-    if m1:
+
+    if isro1:
+        # Real Chandrayaan-2 takes precedence over the NASA/JAXA stand-ins.
+        q_src = real_path(isro1["source_image"])
+        q_ref = real_path(isro1["reference_image"])
+        q_gt = gt_from(isro1)
+        q_gsd = {"source_gsd": isro1.get("source_gsd_m"),
+                 "reference_gsd": isro1.get("reference_gsd_m")}
+        q_label = isro1["name"]
+        c = isro1.get("center_deg") or {}
+        where = (f" Acquired at {abs(c['lat']):.2f}° S, {c['lon']:.2f}° E — the lunar south "
+                 f"polar region targeted by Chandrayaan-2." if c.get("lat") else "")
+        q_desc = (f"<b>Real Chandrayaan-2 data.</b> {isro1['description']}{where} "
+                  f"Product <code>{isro1.get('product','')}</code>.")
+
+        card("01", "Quick demo", q_desc + " Run the registration to align the moving image "
+                                          "onto the fixed reference and score it against the "
+                                          "known transform.")
+        c1, c2 = st.columns(2, gap="medium")
+        c1.image(load_image(q_src), caption=f"Source — OHRC at "
+                 f"{isro1.get('source_gsd_m', 0):.2f} m/px", width="stretch")
+        c2.image(load_image(q_ref), caption=f"Reference — same acquisition at "
+                 f"{isro1.get('reference_gsd_m', 0):.2f} m/px", width="stretch")
+        if st.button("Run registration", type="primary", key="run_m1"):
+            run_and_store("m1", q_src, q_ref, q_label, gt=q_gt, gsd=q_gsd)
+        show_stored("m1")
+
+    elif m1:
         q_src, q_ref = real_path(m1["source_image"]), real_path(m1["reference_image"])
         q_gt = gt_from(m1)
         src_m, ref_m = m1["source"], m1["reference"]
@@ -823,18 +865,21 @@ if "Quick Demo" in selected_mode:
         q_desc = ("Real imagery could not be prepared, so this is the synthetic control pair. "
                   "Check the network connection and restart to fetch the spacecraft datasets.")
 
-    card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto the "
-                                     "fixed reference and score it against the known transform.")
-    if DATA.get("real_error"):
-        st.warning(f"Real imagery unavailable ({DATA['real_error']}) — falling back to the synthetic control pair.")
+    if not isro1:
+        card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto "
+                                          "the fixed reference and score it against the known "
+                                          "transform.")
+        if DATA.get("real_error"):
+            st.warning(f"Real imagery unavailable ({DATA['real_error']}) — "
+                       f"falling back to the synthetic control pair.")
 
-    c1, c2 = st.columns(2, gap="medium")
-    c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
-    c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
+        c1, c2 = st.columns(2, gap="medium")
+        c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
+        c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
 
-    if st.button("Run registration", type="primary", key="run_m1"):
-        run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
-    show_stored("m1")
+        if st.button("Run registration", type="primary", key="run_m1"):
+            run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
+        show_stored("m1")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

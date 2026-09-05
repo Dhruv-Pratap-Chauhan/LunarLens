@@ -29,3 +29,7 @@ data/sample/*.npz
 
 # WMTS tile cache — intermediate tiles, the stitched patches are what we keep
 data/real/.tilecache/
+
+# Chandrayaan-2 products from ISRO PRADAN — not redistributable.
+# Rebuilt locally by `python -m src.build_isro_data`.
+data/real/isro/

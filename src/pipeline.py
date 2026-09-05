@@ -140,6 +140,21 @@ class LunarRegistrationPipeline:
                 print(f"      Scale ratio from sensor GSD: {scale_ratio:.2f}x "
                       f"({source_gsd:g} m/px -> {reference_gsd:g} m/px)")
 
+            # Sensor GSD describes the images as stored, but ingestion downsamples
+            # anything larger than max_image_size. Matching happens at the working
+            # resolution, so the ratio has to be rebased into it — exactly as the
+            # ground-truth matrix is. Skipping this over-normalises the source and
+            # makes the scale bridge perform worse than no bridge at all.
+            if scale_ratio is not None:
+                fs = source_orig.shape[1] / source_raw.shape[1]
+                fr = reference_orig.shape[1] / reference_raw.shape[1]
+                working_ratio = scale_ratio * fr / fs
+                if abs(working_ratio - scale_ratio) > 1e-6:
+                    print(f"      Rebased to working resolution: "
+                          f"{scale_ratio:.2f}x -> {working_ratio:.2f}x "
+                          f"(source /{fs:.2f}, reference /{fr:.2f})")
+                scale_ratio = working_ratio
+
             print("      Using scale-bridging pyramid (normalise scale, then refine)...")
             hier_result = self.scale_pyramid.match(
                 source_prep, reference_prep,

@@ -13,7 +13,7 @@ comes from, how it is fetched, how ground truth is derived, and how to add more.
 - [7. Fetching and rebuilding](#7-fetching-and-rebuilding)
 - [8. Manifest format](#8-manifest-format)
 - [9. The synthetic control pair](#9-the-synthetic-control-pair)
-- [10. Adding real Chandrayaan-2 data](#10-adding-real-chandrayaan-2-data)
+- [10. Real Chandrayaan-2 data](#10-real-chandrayaan-2-data)
 - [11. Licensing and attribution](#11-licensing-and-attribution)
 
 ---
@@ -396,39 +396,132 @@ Output is git-ignored and regenerated on demand.
 
 ---
 
-## 10. Adding real Chandrayaan-2 data
+## 10. Real Chandrayaan-2 data
 
-Actual Chandrayaan-2 products are not bundled, because ISRO's PRADAN portal
-(<https://pradan.issdc.gov.in/ch2/>) requires registration and its terms do not
-permit redistribution. Nothing in the pipeline is specific to the Trek
-datasets — real OHRC, TMC-2 and IIRS products drop straight in.
+Chandrayaan-2 products are ingested directly. They are **not** bundled: ISRO's
+PRADAN portal requires registration and its terms do not permit redistribution,
+so anything built from them is written to `data/real/isro/`, which is
+git-ignored and never deployed. When no product is present the application
+falls back to the public NASA/JAXA datasets, so a clone still runs.
 
-### Route 1 — Upload through the dashboard
+### 10.1 What a PRADAN download contains
 
-Register any pair in the **Register Any Pair** workspace. No ground truth is
-available for arbitrary uploads, so the report shows inlier RMSE, tie-point
-counts and coverage but omits ground-truth error.
-
-### Route 2 — Add as a bundled dataset
-
-Place the images in `data/real/`, add an entry to `GALLERY` in
-`src/build_demo_data.py`, and supply a `H_truth` if one is known.
-
-### Route 3 — Raw PDS4 archives
-
-`src/extract_pds_patch.py` memory-maps a multi-gigabyte uncompressed PDS4
-`.img` file and extracts a tile without loading the whole array into RAM:
-
-```python
-from src.extract_pds_patch import extract_patch_from_img
-extract_patch_from_img("ohrc_strip.img", lines=101075, samples=12000,
-                       crop_center_y=50000, crop_center_x=6000,
-                       crop_size=1024, output_png="ohrc_patch.png")
+```
+ch2_ohr_ncp_<timestamp>_d_img_d18/
+  data/calibrated/<date>/<product>.img     raw uncompressed array (1.21 GB for OHRC)
+  data/calibrated/<date>/<product>.xml     PDS4 label: dimensions, dtype, offset
+  browse/calibrated/<date>/<product>.png   decimated quick-look of the same strip
+  geometry/calibrated/<date>/<product>.csv Longitude,Latitude,Pixel,Scan
+  miscellaneous/...                        orbit and attitude products
 ```
 
-`lines` and `samples` come from the accompanying PDS4 XML label. A PRADAN
-download contains `data/`, `browse/` and `miscellaneous/` folders; the label is
-in `data/` beside the `.img`.
+The **geometry CSV** is the important one. It carries latitude and longitude on
+a grid of pixel positions, which is what ties a patch to a georeferenced
+basemap and makes ground-truth accuracy measurable on ISRO data.
+
+The reference OHRC product used during development:
+
+| Property | Value |
+|---|---|
+| Array | 101,075 lines x 12,000 samples, unsigned byte, 1.21 GB |
+| Ground extent | 25.3 km along-track x 3.0 km cross-track at 0.25 m/px |
+| Browse image | 1200 x 10,107 — a 10x decimation of the strip |
+| Geometry | 122,452 control points |
+| Footprint | lon 22.79-27.75, lat -85.33 to -84.52 |
+| Location | Lunar south pole — the Chandrayaan-2 target region |
+
+### 10.2 Using it
+
+```bash
+export LUNARLENS_ISRO_DIR=/path/to/pradan/downloads   # optional
+python -m src.isro_pds4 <product_dir>                 # inspect a product
+python -m src.build_isro_data --force                 # build the datasets
+```
+
+`src/build_isro_data.py` also scans the usual download locations for `ch2_*`
+directories, so an unpacked download is normally found without configuration.
+Whatever it builds takes precedence over the NASA/JAXA stand-ins in the
+dashboard.
+
+`src/isro_pds4.py` parses the PDS4 label, memory-maps the array so a
+multi-gigabyte strip is never loaded whole, reads the geometry CSV, and
+reprojects a product onto a local metric grid.
+
+### 10.3 Why a local metric grid is required
+
+The Chandrayaan-2 products sit at about -85 degrees latitude. There a degree of
+longitude is roughly 2.6 km while a degree of latitude is 30.3 km, so a patch
+of ground that is nearly square — 3.6 km by 3.1 km — spans **1.36 by 0.10
+degrees**, a 13:1 box. Any equirectangular tile covering it is stretched by the
+same factor, local appearance no longer corresponds, and matching fails however
+good the matcher is.
+
+Both products are therefore resampled onto a north-up tangent-plane grid in
+metres (`fetch_lunar_data.local_metric_frame`,
+`isro_pds4.reproject_to_frame`) before matching, where ground distances are
+isotropic. The pushbroom mapping is not a closed-form projection, so lon/lat to
+pixel is fitted as a quadratic surface over the control points rather than
+assumed.
+
+### 10.4 What is built
+
+**`ohrc_scale`** — an OHRC patch against a 10x decimated copy of the same
+acquisition. The ratio is the mission's own, since ISRO ships exactly that
+decimation as the browse product; ground truth is the decimation composed with
+a documented rotation, and is exact. This drives **Quick Demo**.
+
+Measured on the reference product: **0.083 px ground-truth error**, 496 of 499
+matches verified, full 4x4 grid coverage, when the scale ratio is supplied from
+sensor GSD. Without the scale bridge the same pair gives 0.283 px.
+
+**`ohrc_to_tmc2`, `tmc2_to_iirs`** — cross-sensor pairs, built automatically
+whenever products covering the same ground are present. Both are placed on one
+local metric grid, so the residual is the georeferencing disagreement between
+the two payloads.
+
+### 10.5 Which pairings are reachable
+
+From the pixel-count limit in
+[ARCHITECTURE.md §5.4](ARCHITECTURE.md#54-the-pixel-count-limit):
+
+| Pair | Ratio | Status |
+|---|---|---|
+| OHRC to TMC-2 | 20x | Reachable **with a full strip** (12,000 px supports ~75x) |
+| TMC-2 to IIRS | 16x | Reachable |
+| OHRC to IIRS | 320x | **Not reachable** — chain through TMC-2 |
+| OHRC to Kaguya TC | 80x | Attempted and rejected — see below |
+
+OHRC to Kaguya TC was tested at the south pole and failed with only four
+consistent matches, despite a DINOv2 similarity of 0.72-0.77 showing the model
+does recognise the terrain. The cause is illumination: at that latitude the
+Kaguya frame is dominated by deep shadow while the OHRC acquisition is evenly
+lit, and Kaguya must be upsampled tenfold from 20 m/px. OHRC to TMC-2 should
+behave far better — same mission, same epoch, comparable illumination.
+
+### 10.6 Choosing products to download
+
+- **Take the full strip, not a crop.** The reachable scale ratio is bounded by
+  source pixel count; a 1024 px OHRC frame covers 256 m, which is 3x3 pixels at
+  IIRS resolution.
+- **Start from OHRC.** It is a targeted instrument with sparse coverage, so it
+  constrains where an overlapping set exists. Find an OHRC product, then look
+  for TMC-2 and IIRS covering the same ground.
+- **Browse PNGs are a valid fast path.** Each browse covers its own product's
+  footprint, so the effective ratio between an OHRC browse and a TMC-2 browse
+  is far smaller than 20x and registers readily.
+
+### 10.7 Raw PDS4 access
+
+For direct use of the array outside the builders:
+
+```python
+from src.isro_pds4 import find_product, parse_label, read_patch, Geometry
+parts = find_product("ch2_ohr_ncp_..._d_img_d18")
+label = parse_label(parts["label"])          # 101075 x 12000, UnsignedByte
+patch, window = read_patch(parts["img"], label, line0=48000, samp0=3000,
+                           height=6000, width=6000)
+geom = Geometry(parts["geometry"])           # lon/lat control points
+```
 
 ---
 

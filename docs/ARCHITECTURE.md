@@ -585,7 +585,9 @@ from the module location, so the code runs unchanged on any machine.
 | `src/evaluation.py` | RMSE, inlier ratio, error statistics, report assembly |
 | `src/visualize.py` | Correspondence rendering, dashboard figure |
 | `src/pipeline.py` | Orchestrates the six stages |
-| `src/fetch_lunar_data.py` | NASA Trek WMTS client, product catalogue, tile cache |
+| `src/fetch_lunar_data.py` | NASA Trek WMTS client, product catalogue, tile cache, local metric reprojection |
+| `src/isro_pds4.py` | Chandrayaan-2 PDS4 ingestion — label, memory-mapped strip, geometry, reprojection |
+| `src/build_isro_data.py` | Builds datasets from Chandrayaan-2 products (git-ignored output) |
 | `src/build_demo_data.py` | Builds datasets, computes georeferenced ground truth |
 | `src/generate_sample_data.py` | Synthetic control pair with an exactly known warp |
 | `src/extract_pds_patch.py` | Memory-mapped reader for raw PDS4 `.img` files |
@@ -660,3 +662,13 @@ tab never discards a completed run.
   the Marius Hills dataset is included specifically as this harder case.
 - **Spectral products are low resolution.** Clementine UVVIS is served at
   333 m/px, so patches must cover a wide area to contain enough pixels to match.
+- **Polar geometry needs a metric frame.** Above about 80 degrees latitude an
+  equirectangular frame stretches a square patch of ground by more than tenfold.
+  Products are resampled onto a local tangent-plane grid first; without that
+  step, matching at the Chandrayaan-2 south-polar target region fails outright.
+- **Extreme illumination still defeats matching.** A polar OHRC acquisition
+  against Kaguya TC was rejected with four consistent matches: one frame is
+  dominated by shadow, the other evenly lit. DINOv2 similarity stayed at
+  0.72-0.77, so the terrain *is* recognised semantically — the failure is in
+  keypoint correspondence, which is the argument for dense matching
+  ([ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path)).

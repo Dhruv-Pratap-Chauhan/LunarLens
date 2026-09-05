@@ -189,28 +189,42 @@ def _fetch_tile(product: Product, z: int, row: int, col: int,
 
 
 def fetch_patch(product_key: str, lat: float, lon: float,
-                span_deg: float, zoom: int | None = None,
-                max_px: int = 1400, verbose: bool = True) -> tuple[np.ndarray, dict]:
+                span_deg: float | None = None, zoom: int | None = None,
+                max_px: int = 1400, verbose: bool = True,
+                span_lon: float | None = None,
+                span_lat: float | None = None) -> tuple[np.ndarray, dict]:
     """
     Download a georeferenced patch centred on (lat, lon).
+
+    `span_deg` requests a square box in degrees. Near the poles that is a poor
+    request: longitude converges, so a square degree box covers a wildly
+    non-square ground area. Pass `span_lon` and `span_lat` separately to ask
+    for a specific geographic box instead — which is what a polar product such
+    as a Chandrayaan-2 south-pole strip needs.
 
     Returns (image_rgb_uint8, metadata). The metadata records the exact
     geographic bounding box, which is what makes ground-truth registration
     error computable between any two patches.
     """
     product = PRODUCTS[product_key]
+    if span_lon is None:
+        span_lon = span_deg
+    if span_lat is None:
+        span_lat = span_deg
+    if span_lon is None or span_lat is None:
+        raise ValueError("provide span_deg, or both span_lon and span_lat")
+
     if zoom is None:
         zoom = product.max_zoom
     zoom = min(zoom, product.max_zoom)
 
     # Reduce zoom until the patch fits inside max_px, so we never assemble
     # thousands of tiles for a wide span.
-    while zoom > 0 and (span_deg / product.deg_per_px(zoom)) > max_px:
+    while zoom > 0 and (max(span_lon, span_lat) / product.deg_per_px(zoom)) > max_px:
         zoom -= 1
 
-    half = span_deg / 2.0
-    lat_hi, lat_lo = lat + half, lat - half
-    lon_lo, lon_hi = lon - half, lon + half
+    lat_hi, lat_lo = lat + span_lat / 2.0, lat - span_lat / 2.0
+    lon_lo, lon_hi = lon - span_lon / 2.0, lon + span_lon / 2.0
 
     x0, y0 = _lonlat_to_px(lon_lo, lat_hi, zoom)
     x1, y1 = _lonlat_to_px(lon_hi, lat_lo, zoom)
@@ -256,6 +270,8 @@ def fetch_patch(product_key: str, lat: float, lon: float,
                      "lat_min": lat_lo, "lat_max": lat_hi},
         "center_deg": {"lat": lat, "lon": lon},
         "span_deg": span_deg,
+        "span_lon_deg": span_lon,
+        "span_lat_deg": span_lat,
         "size_px": [arr.shape[1], arr.shape[0]],
         "tiles_returned": f"{got}/{n_tiles}",
         "source_url_template": TREK_TILE_URL.format(
@@ -302,3 +318,108 @@ if __name__ == "__main__":
     with open(os.path.splitext(out)[0] + ".json", "w") as fh:
         json.dump(meta, fh, indent=2)
     print(f"saved {out}")
+
+
+# ── Local metric projection ─────────────────────────────────────────────
+#
+# Equirectangular tiles are unusable near the poles. At -85 degrees latitude a
+# degree of longitude is ~2.6 km while a degree of latitude is ~30.3 km, so a
+# roughly square patch of ground spans a 13:1 box in degrees and the tile
+# covering it is stretched 13:1. Local appearance no longer corresponds, and
+# feature matching fails regardless of how good the matcher is.
+#
+# The Chandrayaan-2 south-pole products sit exactly there, so a patch is instead
+# resampled onto a local tangent-plane grid in metres, where ground distances
+# are isotropic and features look like themselves again.
+
+def local_metric_frame(lat0: float, lon0: float, gsd_m: float,
+                       width_px: int, height_px: int) -> dict:
+    """
+    Describe a north-up local grid in metres centred on (lat0, lon0).
+
+    Returns a frame dict carrying everything needed to convert in either
+    direction between grid pixels and lon/lat.
+    """
+    return {"kind": "local_metric", "lat0": float(lat0), "lon0": float(lon0),
+            "gsd_m": float(gsd_m), "width": int(width_px), "height": int(height_px)}
+
+
+def lonlat_to_frame_px(frame: dict, lon, lat):
+    """Project lon/lat onto a local metric frame's pixel grid."""
+    lon = np.asarray(lon, dtype=np.float64)
+    lat = np.asarray(lat, dtype=np.float64)
+    k = math.pi / 180.0 * MOON_RADIUS_M
+    x_m = (lon - frame["lon0"]) * math.cos(math.radians(frame["lat0"])) * k
+    y_m = (lat - frame["lat0"]) * k
+    return (frame["width"] / 2.0 + x_m / frame["gsd_m"],
+            frame["height"] / 2.0 - y_m / frame["gsd_m"])
+
+
+def frame_px_to_lonlat(frame: dict, x, y):
+    """Inverse of lonlat_to_frame_px."""
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    k = math.pi / 180.0 * MOON_RADIUS_M
+    x_m = (x - frame["width"] / 2.0) * frame["gsd_m"]
+    y_m = (frame["height"] / 2.0 - y) * frame["gsd_m"]
+    lon = frame["lon0"] + x_m / (math.cos(math.radians(frame["lat0"])) * k)
+    lat = frame["lat0"] + y_m / k
+    return lon, lat
+
+
+def fetch_local_metric(product_key: str, lat0: float, lon0: float,
+                       gsd_m: float, width_px: int, height_px: int,
+                       zoom: int | None = None,
+                       verbose: bool = True) -> tuple[np.ndarray, dict]:
+    """
+    Fetch a product and resample it onto a north-up local metric grid.
+
+    This is the polar-safe counterpart to `fetch_patch`. The source tiles are
+    still equirectangular; they are pulled at a zoom fine enough to sample the
+    requested ground resolution in *both* directions, then remapped, so the
+    result has square ground pixels and can be matched against another product
+    placed on the same grid.
+    """
+    import cv2
+
+    product = PRODUCTS[product_key]
+    frame = local_metric_frame(lat0, lon0, gsd_m, width_px, height_px)
+
+    # Corner lon/lat of the requested grid, with a margin for resampling.
+    xs = np.array([0, width_px, 0, width_px], dtype=np.float64)
+    ys = np.array([0, 0, height_px, height_px], dtype=np.float64)
+    clon, clat = frame_px_to_lonlat(frame, xs, ys)
+    span_lon = float(clon.max() - clon.min()) * 1.10
+    span_lat = float(clat.max() - clat.min()) * 1.10
+    clon0, clat0 = float(clon.mean()), float(clat.mean())
+
+    # Choose a zoom whose latitude sampling is at least as fine as the target
+    # ground resolution; longitude is automatically finer near the pole.
+    if zoom is None:
+        zoom = product.max_zoom
+        while zoom > 0 and product.res_m_per_px(zoom) < gsd_m / 2.0:
+            zoom -= 1
+    zoom = min(zoom, product.max_zoom)
+
+    src, meta = fetch_patch(product_key, clat0, clon0, zoom=zoom,
+                            span_lon=span_lon, span_lat=span_lat,
+                            max_px=4096, verbose=verbose)
+
+    # Remap: for every output pixel, find its lon/lat, then its source pixel.
+    gy, gx = np.mgrid[0:height_px, 0:width_px].astype(np.float64)
+    lon, lat = frame_px_to_lonlat(frame, gx, gy)
+    b = meta["bbox_deg"]
+    sw, sh = meta["size_px"]
+    map_x = ((lon - b["lon_min"]) / (b["lon_max"] - b["lon_min"]) * sw).astype(np.float32)
+    map_y = ((b["lat_max"] - lat) / (b["lat_max"] - b["lat_min"]) * sh).astype(np.float32)
+    out = cv2.remap(src, map_x, map_y, interpolation=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+    meta = dict(meta)
+    meta.update(frame=frame, projection="local_metric",
+                resolution_m_per_px=float(gsd_m), size_px=[width_px, height_px],
+                source_zoom=zoom)
+    if verbose:
+        print(f"  {product_key:16s} -> local metric grid {width_px}x{height_px} "
+              f"@ {gsd_m:g} m/px (from z{zoom})")
+    return out, meta

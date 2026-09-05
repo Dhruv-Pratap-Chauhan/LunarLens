@@ -408,4 +408,4 @@ Recording these avoids revisiting settled questions.
   pipeline's own accuracy. It stays.
 - **Bundling real Chandrayaan-2 products in the repository.** PRADAN's terms do
   not permit redistribution. The ingestion path is documented instead
-  ([DATA.md §10](DATA.md#10-adding-real-chandrayaan-2-data)).
+  ([DATA.md §10](DATA.md#10-real-chandrayaan-2-data)).
