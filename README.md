@@ -77,12 +77,12 @@ pre-warped passes so the matcher never faces more than a ~1:1 content gap.
 
 Scale isolated as the only variable, against exact ground truth:
 
-| Scale ratio | Naive coarse-to-fine | **Scale bridging** |
-|---|---|---|
-| 2× | 0.225 px | **0.063 px** |
-| 4× | 0.453 px | **0.089 px** |
-| 8× | 0.884 px | **0.250 px** |
-| 12× | 0.616 px | **0.199 px** |
+| Scale ratio | No bridging | **Scale bridging** | **+ sensor GSD** |
+|---|---|---|---|
+| 2× | 0.257 px | **0.065 px** | 0.074 px |
+| 4× | 0.440 px | **0.085 px** | 0.092 px |
+| 8× | 1.047 px | 0.532 px | **0.310 px** |
+| 12× | 0.656 px | 0.332 px | **0.216 px** |
 
 Sub-pixel throughout. The ceiling is set by source pixel count
 (`≈ min(dimension) / 160`), not by the algorithm — so a full OHRC strip at
@@ -151,10 +151,15 @@ ISRO itself ships as the browse product:
 
 | | Result |
 |---|---|
-| Ground-truth error | **0.083 px** |
+| Ground-truth error | **0.084 px** (max 0.14 px) |
 | Verified tie-points | 496 of 499 |
 | Grid coverage | 100% |
+| MC-Dropout confidence | 0.99 |
 | Without scale bridging | 0.283 px |
+
+The pair declares a 4× resolution gap through its sensor GSD, so the dashboard
+enables scale bridging for it automatically rather than expecting the operator
+to know which box to tick.
 
 PRADAN's terms forbid redistribution, so nothing built from these products is
 committed or deployed; the app falls back to the public NASA/JAXA datasets when

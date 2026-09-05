@@ -10,6 +10,7 @@ methodology needed to reproduce and to interpret the numbers.
 - [5. The control experiment](#5-the-control-experiment)
 - [6. Estimator selection](#6-estimator-selection)
 - [6a. Scale-gap sweep](#6a-scale-gap-sweep)
+- [6b. Real Chandrayaan-2 data](#6b-real-chandrayaan-2-data)
 - [7. Effect of hierarchical matching](#7-effect-of-hierarchical-matching)
 - [8. Effect of the RANSAC threshold](#8-effect-of-the-ransac-threshold)
 - [9. How to read these numbers](#9-how-to-read-these-numbers)
@@ -51,7 +52,8 @@ everything else:
 
 ```bash
 python benchmark.py --controls
-python benchmark.py --controls --json results.json    # machine-readable
+python benchmark.py --sweep-only                      # scale-gap sweep only
+python benchmark.py --controls --scale-sweep --json results.json
 python benchmark.py --flat-only                       # skip hierarchical pass
 ```
 
@@ -189,48 +191,101 @@ Set in `HOMOGRAPHY_METHOD`, `src/geometric_verify.py`.
 
 The core brief is correspondence across sensors whose resolutions differ by
 orders of magnitude. This isolates scale as the *only* variable: the reference
-is the source downsampled by R, the source is rotated by a known 8°, so ground
-truth is exact and every other factor is held constant. Real Kaguya Terrain
-Camera imagery over Copernicus.
+is the source decimated by R, the source is rotated by a known 8°, so ground
+truth is exact and nothing else changes between rows. Real Kaguya Terrain
+Camera imagery over Copernicus, through the full pipeline.
 
-**Source 1380 x 1380 px** (GT RMSE, px):
+```bash
+python benchmark.py --sweep-only
+```
 
-| Scale ratio | Reference | Old hierarchical | **Scale pyramid** |
-|---|---|---|---|
-| 2x | 690 px | 0.225 | **0.063** |
-| 4x | 345 px | 0.453 | **0.089** |
-| 8x | 172 px | 0.884 | **0.250** |
-| 12x | 115 px | 0.616 | **0.199** |
-| 16x | 86 px | fails | fails |
+Three configurations per ratio: **flat** (no scale bridge), **bridge** with the
+ratio recovered by search, and **bridge +gsd** with the ratio supplied as sensor
+metadata would supply it. Ground-truth RMSE in pixels.
 
-**Source 690 x 690 px**:
+**Source 1380 × 1380 px**
 
-| Scale ratio | Reference | Old hierarchical | **Scale pyramid** |
-|---|---|---|---|
-| 2x | 345 px | 0.341 | **0.066** |
-| 4x | 172 px | 0.810 | **0.260** |
-| 8x | 86 px | fails | fails |
+| Ratio | Reference | flat | bridge (search) | bridge (+gsd) |
+|---|---|---|---|---|
+| 2× | 690 px | 0.257 | **0.065** | 0.074 |
+| 4× | 345 px | 0.440 | **0.085** | 0.092 |
+| 8× | 172 px | 1.047 | 0.532 | **0.310** |
+| 12× | 115 px | 0.656 | 0.332 | **0.216** |
+| 16× | 86 px | rejected | rejected | rejected |
+| 24×, 32× | 57, 43 px | rejected | rejected | rejected |
 
-Two results matter here.
+**Source 690 × 690 px**
 
-**Sub-pixel is maintained across the whole workable range.** The scale pyramid
-stays between 0.06 and 0.26 px from 2x to 12x, where the previous path degraded
-past 0.5 px from 4x onward — a 3–5x improvement at every ratio, and it also
-returns 30–90% more inliers.
+| Ratio | Reference | flat | bridge (search) | bridge (+gsd) |
+|---|---|---|---|---|
+| 2× | 345 px | 0.355 | 0.070 | **0.068** |
+| 4× | 172 px | 1.009 | 0.544 | **0.259** |
+| 8× | 86 px | rejected | rejected | rejected |
 
-**The ceiling is pixel-count, not algorithmic.** A 690 px source stops at 4x; a
-1380 px source reaches 12x. The limit tracks
+Three results matter.
+
+**The bridge beats no bridge at every ratio** — roughly 4× better at 2–4× and
+2× better at 8–12×, while returning two to ten times as many inliers (at 12×,
+23 inliers become 376).
+
+**Sensor metadata is worth having.** Supplying the ratio rather than recovering
+it makes little difference at small gaps but clearly helps at large ones: 8×
+improves 0.532 → 0.310, 12× improves 0.332 → 0.216, and the 690 px source at 4×
+improves 0.544 → 0.259. It is also faster, since the search is skipped. This is
+why the pipeline accepts `source_gsd` and `reference_gsd`, and why a
+Chandrayaan-2 product's own GSD is passed through.
+
+**The ceiling is pixel-count, not algorithmic.** A 690 px source stops at 4×; a
+1380 px source reaches 12×. The limit tracks
 
 ```
 max_ratio  ~  min(source dimension) / 160
 ```
 
-Extrapolating, a full OHRC strip at ~12,000 px reaches roughly 75x, placing
-OHRC → TMC-2 (20x) comfortably in range — *provided the full strip is used
+Extrapolating, a full OHRC strip at ~12,000 px reaches roughly 75×, placing
+OHRC → TMC-2 (20×) comfortably in range — *provided the full strip is used
 rather than a crop*. A 1024 px OHRC frame covers 256 m of ground; resampled to
-IIRS's 80 m/px that is 3x3 pixels, and nothing remains to match. This is an
+IIRS's 80 m/px that is 3×3 pixels, and nothing remains to match. This is an
 information limit, and it is why a three-sensor stack must be registered as a
 chain (OHRC → TMC-2 → IIRS) rather than end to end.
+
+Note that rejections here are *correct behaviour*: past the pixel limit the
+acceptance gates decline rather than emitting a plausible-looking wrong
+transform.
+
+---
+
+## 6b. Real Chandrayaan-2 data
+
+A real OHRC acquisition from ISRO PRADAN, over the lunar south pole
+(−84.93°, 25.10°), registered against a 10× decimated copy of the same strip —
+the decimation ratio ISRO itself ships as the browse product. Ground truth is
+that decimation composed with a documented 9° rotation, and is exact.
+
+| Configuration | Inliers | Inlier RMSE | **GT RMSE** | Coverage |
+|---|---|---|---|---|
+| flat | 387 / 397 | 0.985 | 0.283 | 1.00 |
+| bridge (search) | 495 / 498 | 0.657 | 0.104 | 1.00 |
+| **bridge + sensor GSD** | 496 / 499 | 0.654 | **0.083** | 1.00 |
+
+Sub-pixel on genuine Chandrayaan-2 imagery, with the full 4×4 grid covered.
+
+**A rebasing subtlety worth recording.** Sensor GSD describes the images as
+stored, but ingestion downsamples anything above `max_image_size` and matching
+happens at the working resolution. Passing the stored ratio unrebased
+over-normalises the source and makes the bridge perform *worse than no bridge*
+— 0.826 px against 0.283 px. Rebasing by the ingestion factors, exactly as the
+ground-truth matrix is rebased, gives the 0.083 px above.
+
+**An honest negative.** OHRC against Kaguya TC at the same location was
+**rejected** with four consistent matches. DINOv2 similarity held at 0.72–0.77,
+so the terrain *is* recognised semantically; the failure is keypoint
+correspondence under extreme polar illumination — the Kaguya frame is
+shadow-dominated while the OHRC acquisition is evenly lit, and Kaguya must be
+upsampled tenfold from 20 m/px. OHRC → TMC-2 should behave far better: same
+mission, same epoch, comparable illumination. This is the clearest argument in
+the whole benchmark for dense matching
+([ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path)).
 
 ---
 

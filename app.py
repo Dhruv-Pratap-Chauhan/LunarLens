@@ -409,13 +409,38 @@ def run_with_status(src, ref, label, settings, progress_lines=True, gsd=None):
     return results
 
 
-def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None):
+def effective_settings(gsd=None):
+    """
+    Sidebar settings, with the scale bridge switched on when the dataset itself
+    declares a resolution gap.
+
+    A pair whose sensor GSDs differ needs scale normalisation to register well —
+    on the bundled Chandrayaan-2 pair it is the difference between 0.29 px and
+    0.08 px against ground truth. Requiring the operator to know that and tick a
+    box would be a poor default, so a declared gap turns it on and the run says
+    it did. The checkbox stays in charge for pairs that declare nothing.
+    """
     settings = current_settings()
+    ratio = None
+    if gsd and gsd.get("source_gsd") and gsd.get("reference_gsd"):
+        ratio = float(gsd["reference_gsd"]) / float(gsd["source_gsd"])
+    if ratio is not None and (ratio > 1.5 or ratio < 1 / 1.5):
+        settings["enable_hierarchical"] = True
+    return settings, ratio
+
+
+def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None):
+    settings, ratio = effective_settings(gsd)
+    if ratio is not None and settings["enable_hierarchical"] and not current_settings()["enable_hierarchical"]:
+        st.caption(f"This pair declares a {ratio:.1f}x resolution gap, so scale bridging "
+                   f"was enabled automatically for this run.")
     res = attach_ground_truth(run_with_status(src, ref, label, settings, gsd=gsd), gt)
     if res is None:
         st.session_state.pop(f"{key}_results", None)
     else:
-        st.session_state[f"{key}_results"] = {"results": res, "settings": settings, "label": label, "source_id": source_id}
+        st.session_state[f"{key}_results"] = {"results": res, "settings": settings,
+                                              "label": label, "source_id": source_id,
+                                              "gsd": gsd}
 
 
 def show_stored(key, source_id=None):
@@ -425,7 +450,7 @@ def show_stored(key, source_id=None):
     if source_id is not None and entry.get("source_id") != source_id:
         st.session_state.pop(f"{key}_results", None)  # a different image pair is loaded now
         return
-    if entry["settings"] != current_settings():
+    if entry["settings"] != effective_settings(entry.get("gsd"))[0]:
         st.info("Sidebar settings changed since this run — run again to apply them.")
     render_results(entry["results"], key)
 
