@@ -360,7 +360,48 @@ class ScalePyramidMatcher:
                 print(f"    ✓ refine {level + 1}: {rr_l['num_inliers']} inliers, "
                       f"RMSE={rmse_l:.3f}px")
 
-        # 5. Report everything in original source/reference coordinates.
+        # 5. Independent verification pass.
+        #
+        # Refinement pre-warps the source by the current estimate, so by the last
+        # stage the two images are nearly identical and SuperPoint detects
+        # keypoints at coinciding positions. The residual RANSAC then fits is not
+        # an independent measurement of the final transform — it is self-
+        # consistent with it by construction, and collapses toward zero as the
+        # pre-warp improves. Reporting it as reprojection error overstates
+        # accuracy badly: on one pair it read 5e-05 px while the transform was
+        # genuinely 0.4 px from truth.
+        #
+        # So correspondences are taken once more from the *un-pre-warped* pair
+        # and the final transform is scored against those. One extra matcher
+        # pass, and the number means what a reader assumes it means.
+        verify_src, v_s = _cap(src_n, min(1024, max(src_n.shape[:2])))
+        verify_ref, v_r = _cap(ref_n, min(1024, max(ref_n.shape[:2])))
+        V_src = scale_matrix(1.0 / v_s) @ S_src
+        V_ref = scale_matrix(1.0 / v_r) @ S_ref
+        try:
+            v_match = self.matcher.match(verify_src, verify_ref)
+            if v_match["num_matches"] >= 10:
+                vs = self._apply_h(v_match["source_keypoints"], np.linalg.inv(V_src))
+                vr = self._apply_h(v_match["reference_keypoints"], np.linalg.inv(V_ref))
+                v_err = compute_reprojection_errors(vs, vr, H_orig)
+                keep = v_err <= max(ransac_threshold or 3.0, 3.0)
+                if keep.sum() >= 10:
+                    best = ({**v_match,
+                             "source_keypoints": v_match["source_keypoints"],
+                             "reference_keypoints": v_match["reference_keypoints"]},
+                            {**rr_c, "inlier_mask": keep,
+                             "num_inliers": int(keep.sum()),
+                             "num_total": int(len(keep)),
+                             "inlier_ratio": float(keep.mean())},
+                            np.linalg.inv(V_src), np.linalg.inv(V_ref))
+                    if verbose:
+                        print(f"    ✓ verification: {int(keep.sum())}/{len(keep)} correspondences "
+                              f"within threshold of the final transform "
+                              f"(RMSE {float(np.sqrt(np.mean(v_err[keep] ** 2))):.3f}px)")
+        except Exception:  # noqa: BLE001 — verification must never lose a good result
+            pass
+
+        # 6. Report everything in original source/reference coordinates.
         match, rr, src_to_orig, ref_to_orig = best
         match_orig = dict(match)
         for k in ("source_keypoints", "source_all_keypoints"):

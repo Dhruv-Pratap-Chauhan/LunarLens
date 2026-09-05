@@ -13,6 +13,7 @@ methodology needed to reproduce and to interpret the numbers.
 - [6b. Real Chandrayaan-2 data](#6b-real-chandrayaan-2-data)
 - [7. Effect of hierarchical matching](#7-effect-of-hierarchical-matching)
 - [8. Effect of the RANSAC threshold](#8-effect-of-the-ransac-threshold)
+- [8a. Does this meet the sub-pixel target?](#8a-does-this-meet-the-sub-pixel-target)
 - [9. How to read these numbers](#9-how-to-read-these-numbers)
 
 ---
@@ -332,6 +333,64 @@ With plain RANSAC, tightening from 1.5 to 1.0 px *improves* inlier RMSE
 (0.789 → 0.618) while *degrading* true accuracy (0.177 → 0.378). Optimising the
 visible metric makes the result worse. `USAC_ACCURATE` does not exhibit this,
 which is a second reason it was chosen.
+
+---
+
+## 8a. Does this meet the sub-pixel target?
+
+The brief calls for sub-pixel accuracy, conventionally stated as RMSE < 0.5 px.
+Two different numbers can answer that, and they differ by an order of
+magnitude, so the honest position needs both.
+
+Measured on the real Chandrayaan-2 OHRC pair:
+
+| Quantity | Value | Meets < 0.5 px |
+|---|---|---|
+| **Transform accuracy vs ground truth** | **0.07–0.09 px** | **yes** |
+| Tie-point reprojection RMSE | 0.88 px | no |
+
+On cross-mission Trek pairs tie-point RMSE runs 1.2–1.6 px, and the transform
+error there is dominated by real archive disagreement (§5), not by the pipeline.
+
+**Why the two differ by roughly 10×.** A single SuperPoint keypoint localises to
+about 0.9 px. Fitting a transform to 431 of them averages that noise down by
+roughly √431 ≈ 21. The recovered transform is therefore far more accurate than
+any individual measurement that produced it. This is ordinary statistics, not a
+reporting trick — but it does mean "RMSE" must be qualified.
+
+**A flaw that was flattering these numbers.** The hierarchical path used to
+report reprojection error from correspondences detected on the *pre-warped*
+source. By the final refinement stage the two images are nearly identical, so
+keypoints coincide and the residual collapses: one pair reported **5×10⁻⁵ px**
+while its transform was genuinely 0.4 px from truth. Those correspondences are
+self-consistent with the transform by construction and measure nothing. The
+scale pyramid now takes a final independent pass over the *un-pre-warped* pair
+and scores the transform against that. Reported RMSE rose (0.654 → 0.883 on the
+Chandrayaan-2 pair) and became threshold-independent, which is what an honest
+measurement looks like.
+
+**What does not fix the gap** — both tested rather than assumed:
+
+- *Tightening the RANSAC threshold.* After the fix, RMSE no longer moves with
+  it. Before the fix it did, and on the Tycho pair a 0.75 px threshold produced
+  a passing-looking 0.397 px while true error stayed at 3.3 px. That is metric
+  gaming, and the ground-truth column is what exposes it.
+- *Raising working resolution.* Swept 1024 → 2400 px with up to 4096 keypoints:
+  RMSE moved 0.883 → 0.935 px, i.e. not resolution-limited.
+
+**What would fix it.** Keypoint localisation is the binding constraint, so the
+answer is a detector or matcher that localises better: ALIKED or DeDoDe in place
+of SuperPoint, or a dense matcher (EfficientLoFTR, RoMa) which produces
+sub-pixel correspondences natively. This is the top item in
+[ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path), and it is the same conclusion
+the polar illumination failure points to.
+
+**How to state the result.** Lead with ground-truth error, because that is what
+registration accuracy means and it is threshold-independent: **0.084 px on real
+Chandrayaan-2 data**. Report tie-point RMSE beside it and say plainly which is
+which. If a reader requires tie-point RMSE below 0.5 px specifically, the
+accurate answer today is "not with SuperPoint — here is the measured reason and
+the fix", not a retuned threshold.
 
 ---
 

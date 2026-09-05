@@ -151,8 +151,9 @@ ISRO itself ships as the browse product:
 
 | | Result |
 |---|---|
-| Ground-truth error | **0.084 px** (max 0.14 px) |
-| Verified tie-points | 496 of 499 |
+| Ground-truth error (transform accuracy) | **0.084 px** (max 0.14 px) |
+| Tie-point reprojection RMSE | 0.88 px |
+| Verified tie-points | 431 of 499 |
 | Grid coverage | 100% |
 | MC-Dropout confidence | 0.99 |
 | Without scale bridging | 0.283 px |
