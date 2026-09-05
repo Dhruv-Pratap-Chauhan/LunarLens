@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 import numpy as np
 import cv2
-from lightglue import LightGlue, SuperPoint
+from lightglue import LightGlue, SuperPoint, ALIKED
 from lightglue.utils import numpy_image_to_torch
 from src.config import DEVICE, get_model_config, DINOV2_HUB_REPO
 
@@ -48,16 +48,27 @@ def _to_unit_range(img: np.ndarray) -> np.ndarray:
 class LunarMatcher:
     """
     Feature matching engine for lunar image registration.
-    Uses DINOv2 for semantic cross-modal embeddings + SuperPoint for keypoint
-    detection + LightGlue for correspondence matching.
+    Uses DINOv2 for semantic cross-modal embeddings + a LightGlue-compatible
+    keypoint detector (SuperPoint by default) + LightGlue for correspondence
+    matching.
     """
+
+    # Extractors LightGlue ships pretrained weights for and this class knows how
+    # to build. Selected via cfg["lightglue_features"]; SuperPoint is the
+    # measured default — see the comparison below before changing it.
+    _EXTRACTORS = {"superpoint": SuperPoint, "aliked": ALIKED}
 
     def __init__(self, device=None):
         self.device = device or DEVICE
         cfg = get_model_config()
         self.max_keypoints = cfg["max_keypoints"]
         self.dinov2_variant = cfg["dinov2_variant"]
+        self.feature_type = cfg.get("lightglue_features", "superpoint")
         self._cpu_extractor = None   # lazily built; see _extract_robust
+
+        if self.feature_type not in self._EXTRACTORS:
+            raise ValueError(f"Unknown lightglue_features {self.feature_type!r}; "
+                             f"expected one of {list(self._EXTRACTORS)}")
 
         # ── Load DINOv2 Foundation Model ──────────────────────────────
         print(f"  Loading DINOv2 ({self.dinov2_variant})...")
@@ -68,15 +79,25 @@ class LunarMatcher:
         self.dinov2 = self.dinov2.eval().to(self.device)
         print(f"  ✓ DINOv2 ready ({self.dinov2_variant})")
 
-        # ── Load SuperPoint + LightGlue ──────────────────────────────
-        print(f"  Loading SuperPoint (max_keypoints={self.max_keypoints})...")
-        self.extractor = SuperPoint(
+        # ── Load keypoint extractor + LightGlue ────────────────────────
+        # ALIKED is available (bundled with the pinned LightGlue package) and
+        # measurably localises tighter — inlier RMSE roughly halves on real
+        # Chandrayaan-2 and NAC pairs. It is NOT the default: on the hardest
+        # cross-modal pair tested (a false-colour Clementine iron map against
+        # grey optical imagery) its transform error was 15.2 px against
+        # SuperPoint's 1.17 px, on far fewer candidate matches. Tighter
+        # self-consistency does not imply better cross-modal correspondence.
+        # See docs/BENCHMARKS.md §6c for the full comparison before switching
+        # cfg["lightglue_features"] to "aliked".
+        extractor_cls = self._EXTRACTORS[self.feature_type]
+        print(f"  Loading {extractor_cls.__name__} (max_keypoints={self.max_keypoints})...")
+        self.extractor = extractor_cls(
             max_num_keypoints=self.max_keypoints
         ).eval().to(self.device)
 
-        print(f"  Loading LightGlue...")
+        print(f"  Loading LightGlue ({self.feature_type})...")
         self.matcher = LightGlue(
-            features="superpoint"
+            features=self.feature_type
         ).eval().to(self.device)
 
         print(f"  ✓ Full matcher ready on {self.device}")
@@ -246,7 +267,7 @@ class LunarMatcher:
                 return feats
 
         if self._cpu_extractor is None:
-            self._cpu_extractor = SuperPoint(
+            self._cpu_extractor = self._EXTRACTORS[self.feature_type](
                 max_num_keypoints=self.max_keypoints).eval().to("cpu")
         print("  ⚠ Empty keypoint detection on "
               f"{dev} — recovered via CPU extractor.")

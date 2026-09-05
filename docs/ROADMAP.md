@@ -65,18 +65,32 @@ Recommendation: **RoMa** as the accuracy target, **EfficientLoFTR** as the
 practical default once resources allow. Keep SuperPoint + LightGlue as the
 lightweight fallback — a dense matcher is wasteful on an easy 1:1 pair.
 
-### Priority 2 — Better sparse detector (cheap, incremental)
+### Priority 2 — Better sparse detector (measured, not adopted)
 
-If staying sparse, SuperPoint is the weakest link and the easiest to replace.
+**ALIKED was tried.** It ships inside the pinned LightGlue package and needed
+only a config change (`cfg["lightglue_features"] = "aliked"`, already wired in
+`src/matcher.py`). Result: inlier RMSE roughly halves on the Chandrayaan-2 pair
+and Trek NAC pair (localisation genuinely improves), but on the hardest
+cross-modal pair tested — a false-colour Clementine iron map against grey
+optical imagery — its transform error was **13x worse** than SuperPoint's
+(15.2 px vs 1.17 px) on far fewer candidate matches. Full numbers in
+[BENCHMARKS.md §6c](BENCHMARKS.md#6c-aliked-vs-superpoint). Not adopted as the
+default; available behind the same config key for further work, e.g. tuned per
+pair kind (optical-to-optical vs spectral) rather than globally.
 
-| Model | Why |
+| Model | Status |
 |---|---|
-| **ALIKED** | Deformable sampling; more accurate and better-distributed keypoints than SuperPoint at similar cost |
-| **DeDoDe** | Detector and descriptor trained separately, each better than the joint SuperPoint formulation |
-| **XFeat** | Extremely lightweight — the right choice for onboard or near-real-time operation |
+| ALIKED | **Tested — regresses on spectral cross-modal pairs, kept as an opt-in** |
+| **DeDoDe** | Not tried — separately trained detector/descriptor, worth the same A/B before adopting |
+| **XFeat** | Not tried — lightest option, the candidate for onboard/near-real-time operation |
 
-LightGlue already accepts alternative feature types, so this is close to a
-configuration change. **Keep LightGlue** — it remains an excellent matcher.
+LightGlue already accepts alternative feature types, so trying either of the
+remaining two is the same one-line change ALIKED was. **Keep LightGlue** — it
+remains an excellent matcher regardless of which detector feeds it.
+
+If a lighter detector is revisited, benchmark it the same way ALIKED was: the
+full dataset set including the Aristarchus spectral pair, not just the easy
+optical cases — that is where ALIKED's regression only showed up.
 
 ### Priority 3 — Stronger semantic backbone
 

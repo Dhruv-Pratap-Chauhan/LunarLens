@@ -11,6 +11,7 @@ methodology needed to reproduce and to interpret the numbers.
 - [6. Estimator selection](#6-estimator-selection)
 - [6a. Scale-gap sweep](#6a-scale-gap-sweep)
 - [6b. Real Chandrayaan-2 data](#6b-real-chandrayaan-2-data)
+- [6c. ALIKED vs SuperPoint](#6c-aliked-vs-superpoint)
 - [7. Effect of hierarchical matching](#7-effect-of-hierarchical-matching)
 - [8. Effect of the RANSAC threshold](#8-effect-of-the-ransac-threshold)
 - [8a. Does this meet the sub-pixel target?](#8a-does-this-meet-the-sub-pixel-target)
@@ -391,6 +392,67 @@ Chandrayaan-2 data**. Report tie-point RMSE beside it and say plainly which is
 which. If a reader requires tie-point RMSE below 0.5 px specifically, the
 accurate answer today is "not with SuperPoint — here is the measured reason and
 the fix", not a retuned threshold.
+
+---
+
+## 6c. ALIKED vs SuperPoint
+
+ALIKED ships inside the pinned LightGlue package (`from lightglue import ALIKED`)
+with its own pretrained LightGlue weights (`aliked_lightglue`), so trying it
+needed no new dependency — a one-line config change
+(`cfg["lightglue_features"] = "aliked"`, wired in `src/matcher.py`). It is a
+plausible fix for the keypoint-localisation noise behind §8a's inlier-RMSE gap,
+so it was measured rather than assumed.
+
+```bash
+python -c "
+import src.config as C; C.MODELS['light']['lightglue_features']='aliked'
+from src.pipeline import LunarRegistrationPipeline
+LunarRegistrationPipeline()  # loads ALIKED + LightGlue(aliked) instead
+"
+```
+
+| Dataset | Extractor | Inliers | Inlier RMSE | **GT RMSE** |
+|---|---|---|---|---|
+| Chandrayaan-2 OHRC | SuperPoint | 329 / 366 | 1.457 | 0.826 |
+| Chandrayaan-2 OHRC | ALIKED | 632 / 636 | **0.632** | 0.835 |
+| Trek Apollo 11 NAC | SuperPoint | 377 / 406 | 1.209 | **0.278** |
+| Trek Apollo 11 NAC | ALIKED | 502 / 505 | **0.775** | 0.371 |
+| Trek Tycho (cross-mission) | SuperPoint | 282 / 335 | 1.574 | **3.234** |
+| Trek Tycho (cross-mission) | ALIKED | 199 / 259 | 1.636 | 4.009 |
+| **Trek Aristarchus FeO (hardest)** | SuperPoint | 39 / 169 | 1.952 | **1.170** |
+| **Trek Aristarchus FeO (hardest)** | ALIKED | 35 / 82 | 5.119 | **15.202** |
+
+Two things, both reproduced twice before recording:
+
+**ALIKED localises tighter.** Inlier RMSE roughly halves on the Chandrayaan-2
+and NAC pairs (1.46 → 0.63 px, 1.21 → 0.78 px), with 1.5–1.9× more candidate
+matches surviving to inlier status. This is the localisation improvement §8a
+identified as the actual fix for the tie-point-RMSE gap, and on these two pairs
+it delivers exactly that.
+
+**It fails badly on the hardest cross-modal pair.** Aristarchus FeO is a
+false-colour Clementine iron-abundance map against grey optical imagery — a
+different physical quantity, not just different lighting. There ALIKED found
+fewer than half the candidate matches SuperPoint did (82 vs 169) and its
+transform was **13× further from ground truth** (15.2 px vs 1.17 px).
+Tighter self-consistency among the keypoints ALIKED does find does not imply
+those keypoints correspond correctly across the widest modality gap in the
+benchmark — and SuperPoint+LightGlue is the far more extensively validated
+pairing for exactly this kind of cross-domain matching.
+
+**Verdict: not adopted as the default.** A localisation gain that costs
+reliability on the hardest case is not a trade worth making right before a
+demonstration, particularly since IIRS-analog spectral pairs are exactly what
+Mode 2 exercises. `cfg["lightglue_features"]` accepts `"aliked"` for anyone who
+wants to reproduce or extend this comparison; `"superpoint"` remains the
+measured default.
+
+**One supply-chain note if this changes.** LightGlue's ALIKED wrapper downloads
+its checkpoint from `github.com/Shiaoming/ALIKED/raw/main/...` — a `main`-branch
+reference, unpinned, even though the LightGlue package itself is pinned to a
+commit. Adopting ALIKED for real would need that closed the same way DINOv2 and
+LightGlue are pinned in `src/config.py` / `requirements.txt`.
 
 ---
 
