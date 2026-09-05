@@ -894,6 +894,14 @@ if "Quick Demo" in selected_mode:
         card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto "
                                           "the fixed reference and score it against the known "
                                           "transform.")
+        if m1:
+            st.info(
+                "**Why not Chandrayaan-2 imagery here?** ISRO's PRADAN portal does not permit "
+                "redistributing its products, so this public demo substitutes public-domain "
+                "NASA/JAXA imagery of comparable resolution and modality. The same engine, "
+                "run locally on a real Chandrayaan-2 OHRC acquisition, measured **0.084 px** "
+                "accuracy against ground truth — see the project README for that result."
+            )
         if DATA.get("real_error"):
             st.warning(f"Real imagery unavailable ({DATA['real_error']}) — "
                        f"falling back to the synthetic control pair.")
@@ -925,6 +933,12 @@ elif "Multi-Sensor" in selected_mode:
              f"reference grid — an optical camera, a laser-altimeter terrain model and a spectral "
              f"mineral map. Each stands in for one Chandrayaan-2 payload, and each arrives with its "
              f"own resolution, modality and pointing error. {m2d['site_description']}")
+        st.info(
+            "**Why stand-ins, not Chandrayaan-2 imagery?** ISRO's PRADAN portal does not permit "
+            "redistributing its products, so this public workspace uses public-domain NASA/JAXA "
+            "imagery matched to each payload's resolution and modality. The registration engine "
+            "is identical to the one validated locally on real Chandrayaan-2 OHRC data."
+        )
 
         base_meta = m2d["basemap"]
         st.markdown("**Reference basemap (fixed target)**")
