@@ -323,13 +323,34 @@ def reproject_to_frame(img_path: str, label: dict, geom: Geometry,
     lon, lat = frame_px_to_lonlat(frame, gx, gy)
     sx_full, sy_full = predict(lon, lat)          # full-resolution pixel coords
 
+    # Cap on any single window dimension. OpenCV's remap refuses source arrays
+    # larger than SHRT_MAX (32767) per side; a generous but firm cap well
+    # under that also protects memory regardless of the cause.
+    MAX_WINDOW_PX = 20_000
+
     if source is None:
         # Read only the strip window the frame actually touches.
+        #
+        # The lon/lat -> pixel fit is a quadratic surface (see
+        # _fit_lonlat_to_pixel) valid near the strip's own control points. A
+        # square frame's corners routinely fall far outside a narrow strip's
+        # actual footprint, and a quadratic extrapolates fast once outside the
+        # region it was fit on -- a corner a little past the strip's real edge
+        # can predict a line index in the millions. Percentiles rather than
+        # min/max absorb that: the handful of corner pixels producing runaway
+        # values are exactly the ones with no real data anyway, since they lie
+        # outside the strip, so excluding them from the window costs nothing
+        # genuine and keeps the read bounded.
         pad = 64
-        l0 = int(max(0, np.floor(np.nanmin(sy_full)) - pad))
-        l1 = int(min(label["lines"], np.ceil(np.nanmax(sy_full)) + pad))
-        s0 = int(max(0, np.floor(np.nanmin(sx_full)) - pad))
-        s1 = int(min(label["samples"], np.ceil(np.nanmax(sx_full)) + pad))
+        ly0, ly1 = np.nanpercentile(sy_full, [0.5, 99.5])
+        lx0, lx1 = np.nanpercentile(sx_full, [0.5, 99.5])
+        l0 = int(max(0, np.floor(ly0) - pad))
+        l1 = int(min(label["lines"], np.ceil(ly1) + pad))
+        s0 = int(max(0, np.floor(lx0) - pad))
+        s1 = int(min(label["samples"], np.ceil(lx1) + pad))
+        # Hard cap as a second, unconditional line of defence.
+        l1 = min(l1, l0 + MAX_WINDOW_PX)
+        s1 = min(s1, s0 + MAX_WINDOW_PX)
         if l1 <= l0 or s1 <= s0:
             raise ValueError("Requested frame lies outside this product's coverage")
         source, window = read_patch(img_path, label, l0, s0, l1 - l0, s1 - s0)

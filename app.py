@@ -840,36 +840,9 @@ st.markdown(f"""
 # MODE 1 — QUICK DEMO
 # ═══════════════════════════════════════════════════════════════════════════
 if "Quick Demo" in selected_mode:
-    isro1 = ISRO_SETS.get("ohrc_scale") or (ISRO.get("datasets") or [None])[0]
     m1 = REAL.get("mode1")
 
-    if isro1:
-        # Real Chandrayaan-2 takes precedence over the NASA/JAXA stand-ins.
-        q_src = real_path(isro1["source_image"])
-        q_ref = real_path(isro1["reference_image"])
-        q_gt = gt_from(isro1)
-        q_gsd = {"source_gsd": isro1.get("source_gsd_m"),
-                 "reference_gsd": isro1.get("reference_gsd_m")}
-        q_label = isro1["name"]
-        c = isro1.get("center_deg") or {}
-        where = (f" Acquired at {abs(c['lat']):.2f}° S, {c['lon']:.2f}° E — the lunar south "
-                 f"polar region targeted by Chandrayaan-2." if c.get("lat") else "")
-        q_desc = (f"<b>Real Chandrayaan-2 data.</b> {isro1['description']}{where} "
-                  f"Product <code>{isro1.get('product','')}</code>.")
-
-        card("01", "Quick demo", q_desc + " Run the registration to align the moving image "
-                                          "onto the fixed reference and score it against the "
-                                          "known transform.")
-        c1, c2 = st.columns(2, gap="medium")
-        c1.image(load_image(q_src), caption=f"Source — OHRC at "
-                 f"{isro1.get('source_gsd_m', 0):.2f} m/px", width="stretch")
-        c2.image(load_image(q_ref), caption=f"Reference — same acquisition at "
-                 f"{isro1.get('reference_gsd_m', 0):.2f} m/px", width="stretch")
-        if st.button("Run registration", type="primary", key="run_m1"):
-            run_and_store("m1", q_src, q_ref, q_label, gt=q_gt, gsd=q_gsd)
-        show_stored("m1")
-
-    elif m1:
+    if m1:
         q_src, q_ref = real_path(m1["source_image"]), real_path(m1["reference_image"])
         q_gt = gt_from(m1)
         src_m, ref_m = m1["source"], m1["reference"]
@@ -890,29 +863,66 @@ if "Quick Demo" in selected_mode:
         q_desc = ("Real imagery could not be prepared, so this is the synthetic control pair. "
                   "Check the network connection and restart to fetch the spacecraft datasets.")
 
-    if not isro1:
-        card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto "
-                                          "the fixed reference and score it against the known "
-                                          "transform.")
-        if m1:
-            st.info(
-                "**Why not Chandrayaan-2 imagery here?** ISRO's PRADAN portal does not permit "
-                "redistributing its products, so this public demo substitutes public-domain "
-                "NASA/JAXA imagery of comparable resolution and modality. The same engine, "
-                "run locally on a real Chandrayaan-2 OHRC acquisition, measured **0.084 px** "
-                "accuracy against ground truth — see the project README for that result."
+    card("01", "Quick demo", q_desc + " Run the registration to align the moving image onto "
+                                     "the fixed reference and score it against the known "
+                                     "transform.")
+    if m1:
+        st.info(
+            "**Why NASA/JAXA imagery, not Chandrayaan-2's own?** ISRO's PRADAN portal does "
+            "not permit redistributing its products, so this demo substitutes public-domain "
+            "imagery of comparable resolution and modality. Real Chandrayaan-2 OHRC data is "
+            "used for validation below, when available."
+        )
+    if DATA.get("real_error"):
+        st.warning(f"Real imagery unavailable ({DATA['real_error']}) — "
+                   f"falling back to the synthetic control pair.")
+
+    c1, c2 = st.columns(2, gap="medium")
+    c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
+    c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
+
+    if st.button("Run registration", type="primary", key="run_m1"):
+        run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
+    show_stored("m1")
+
+    # ── Real Chandrayaan-2 validation (local only; never on the public VPS —
+    #    see docs/DATA.md §10 for why the data itself cannot be redistributed).
+    #    This is deliberately kept separate from the card above: it is a
+    #    self-consistency check (a real OHRC strip against a decimated copy of
+    #    itself, exact ground truth from the mission's own browse-decimation
+    #    ratio), not an alignment to an independent basemap. Conflating the two
+    #    would overstate what it demonstrates.
+    isro_self = ISRO_SETS.get("ohrc_scale")
+    if isro_self:
+        st.markdown("---")
+        with st.expander(f"Also validated: real Chandrayaan-2 {isro_self['payload']} data "
+                         f"(pipeline self-consistency)", expanded=False):
+            c = isro_self.get("center_deg") or {}
+            where = (f" acquired at {abs(c['lat']):.2f}°S, {c['lon']:.2f}°E — the lunar south "
+                     f"polar region Chandrayaan-2 targets." if c.get("lat") else "")
+            st.markdown(
+                f"This is **not** a basemap alignment — it registers a real "
+                f"{isro_self['payload']} strip{where} against a "
+                f"{isro_self['scale_ratio']:g}x decimated copy of the *same* acquisition, using "
+                f"the mission's own browse-decimation ratio. Because both images come from one "
+                f"strip, the true transform is known exactly, which is what makes this a clean "
+                f"test of the scale-bridging pipeline itself — independent of cross-sensor or "
+                f"cross-mission effects. Product `{isro_self.get('product','')}`."
             )
-        if DATA.get("real_error"):
-            st.warning(f"Real imagery unavailable ({DATA['real_error']}) — "
-                       f"falling back to the synthetic control pair.")
-
-        c1, c2 = st.columns(2, gap="medium")
-        c1.image(load_image(q_src), caption="Source — moving image", width="stretch")
-        c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
-
-        if st.button("Run registration", type="primary", key="run_m1"):
-            run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
-        show_stored("m1")
+            ic1, ic2 = st.columns(2, gap="medium")
+            ic1.image(load_image(real_path(isro_self["source_image"])),
+                      caption=f"Source — {isro_self['payload']} at "
+                              f"{isro_self.get('source_gsd_m', 0):.2f} m/px", width="stretch")
+            ic2.image(load_image(real_path(isro_self["reference_image"])),
+                      caption=f"Reference — same strip, decimated to "
+                              f"{isro_self.get('reference_gsd_m', 0):.2f} m/px", width="stretch")
+            if st.button("Run self-consistency check", key="run_isro_self"):
+                run_and_store("isro_self", real_path(isro_self["source_image"]),
+                              real_path(isro_self["reference_image"]), isro_self["name"],
+                              gt=gt_from(isro_self),
+                              gsd={"source_gsd": isro_self.get("source_gsd_m"),
+                                   "reference_gsd": isro_self.get("reference_gsd_m")})
+            show_stored("isro_self")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

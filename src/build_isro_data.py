@@ -255,6 +255,95 @@ def build_cross_sensor_pair(src_product: dict, ref_product: dict,
     }
 
 
+def build_isro_to_basemap_pair(product: dict, payload: str,
+                               basemap_key: str = "wac_basemap",
+                               gsd_m: float = 4.0, size_px: int = 900,
+                               verbose: bool = True) -> dict | None:
+    """
+    A real Chandrayaan-2 payload registered onto an independent reference
+    basemap -- this is the actual task, not a self-consistency check.
+
+    Earlier this module's headline "real data" result was a payload aligned to
+    a decimated copy of *itself*: a useful pipeline benchmark (see
+    build_self_scale_pair and docs/BENCHMARKS.md), but not the thing the app
+    exists to do. Source and reference must be independent acquisitions. This
+    function fetches an actual basemap -- a public, georeferenced NASA/JAXA
+    product via fetch_lunar_data, since PRADAN does not (as far as this
+    codebase has found) ship a standalone lunar basemap product of its own --
+    and registers the real ISRO payload onto it.
+
+    Both are resampled onto one local metric grid centred on the payload's own
+    footprint, for the same reason as build_cross_sensor_pair: near the pole an
+    equirectangular frame stretches a square patch of ground past recognition.
+    """
+    from src.fetch_lunar_data import fetch_local_metric, local_metric_frame
+
+    label, geom = _load(product)
+    bounds = geom.bounds
+    lat0 = (bounds["lat_min"] + bounds["lat_max"]) / 2
+    lon0 = (bounds["lon_min"] + bounds["lon_max"]) / 2
+
+    frame = local_metric_frame(lat0, lon0, gsd_m, size_px, size_px)
+    try:
+        ref_img, ref_meta = fetch_local_metric(basemap_key, lat0, lon0, gsd_m=gsd_m,
+                                               width_px=size_px, height_px=size_px,
+                                               verbose=False)
+    except Exception as e:  # noqa: BLE001 — network/coverage failure, not a bug to crash on
+        if verbose:
+            print(f"  {payload} -> {basemap_key}: could not fetch basemap tile "
+                  f"({type(e).__name__}: {e})")
+        return None
+    if ref_img.std() < 2:
+        if verbose:
+            print(f"  {payload} -> {basemap_key}: basemap tile is empty at this location "
+                  f"(no coverage)")
+        return None
+
+    src_img, s_info = reproject_to_frame(product["parts"]["img"], label, geom, frame,
+                                         verbose=False)
+    if src_img.std() < 2:
+        if verbose:
+            print(f"  {payload} -> {basemap_key}: source reprojection is empty")
+        return None
+
+    ref_gray = ref_img if ref_img.ndim == 2 else np.asarray(
+        Image.fromarray(ref_img).convert("L"))
+
+    slug = payload.lower().replace("-", "")
+    sp = _save(src_img, os.path.join(ISRO_DIR, f"{slug}_to_basemap_source.png"))
+    rp = _save(ref_gray, os.path.join(ISRO_DIR, f"{slug}_to_basemap_reference.png"))
+
+    if verbose:
+        print(f"  {payload} -> basemap ({basemap_key}): {size_px}x{size_px} "
+              f"@ {gsd_m:g} m/px (source geometry-fit residual "
+              f"{s_info['geometry_fit_residual_px']:.2f} px)")
+
+    return {
+        "key": f"{slug}_to_basemap",
+        "name": f"Chandrayaan-2 {payload} onto a reference basemap",
+        "source_image": os.path.relpath(sp, REAL_DIR),
+        "reference_image": os.path.relpath(rp, REAL_DIR),
+        "source_size_px": [size_px, size_px],
+        "reference_size_px": [size_px, size_px],
+        # Both sit on the frame's own metric grid by construction; the truth
+        # transform is identity up to each side's own georeferencing residual
+        # -- same convention as build_cross_sensor_pair.
+        "H_truth": np.eye(3).tolist(),
+        "truth_is_georeferenced": True,
+        "source_gsd_m": gsd_m, "reference_gsd_m": gsd_m,
+        "center_deg": {"lat": lat0, "lon": lon0},
+        "payload": payload,
+        "basemap": basemap_key,
+        "basemap_credit": ref_meta.get("credit"),
+        "geometry_fit_residual_px": s_info["geometry_fit_residual_px"],
+        "description": (
+            f"A real {payload} acquisition registered onto an independent reference "
+            f"basemap ({ref_meta.get('instrument', basemap_key)}) -- source and reference "
+            f"are two separate products, not a self-consistency check."
+        ),
+    }
+
+
 def build(force: bool = False, verbose: bool = True) -> dict | None:
     """Build every Chandrayaan-2 dataset that the available products support."""
     if os.path.exists(MANIFEST) and not force:
@@ -274,11 +363,25 @@ def build(force: bool = False, verbose: bool = True) -> dict | None:
 
     datasets, files = [], []
 
-    # A self-scale pair needs only one product and no spatial matching — build
-    # one for every payload available, so real-data validation does not depend
-    # on finding an overlapping pair. IIRS's spectral cube is skipped inside
-    # the function until it has its own reader; a failure there must not stop
-    # OHRC/TMC-2 from being built.
+    # The actual task: each payload registered onto an independent reference
+    # basemap. Tried first and preferred for anything UI-facing (see app.py) --
+    # a self-consistency pair is a benchmark, not a demonstration of alignment.
+    for payload in ("OHRC", "TMC-2", "IIRS"):
+        if payload not in products:
+            continue
+        try:
+            rec = build_isro_to_basemap_pair(products[payload][0], payload, verbose=verbose)
+        except Exception as e:  # noqa: BLE001 — one payload's failure must not sink the rest
+            if verbose:
+                print(f"  {payload} -> basemap failed: {type(e).__name__}: {e}")
+            rec = None
+        if rec:
+            datasets.append(rec)
+
+    # A self-scale pair needs only one product and no spatial matching -- kept
+    # as a pipeline benchmark (docs/BENCHMARKS.md), not surfaced as "the" demo.
+    # IIRS's spectral cube is skipped inside the function until it has its own
+    # reader; a failure there must not stop OHRC/TMC-2 from being built.
     for payload in ("OHRC", "TMC-2", "IIRS"):
         if payload not in products:
             continue
