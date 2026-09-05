@@ -15,11 +15,20 @@ rsync -avz --delete \
     --exclude 'output' \
     --exclude '*.pptx' \
     --exclude 'Screenshot*.png' \
+    --exclude 'data/real/.tilecache' \
+    --exclude 'data/real/isro' \
     -e ssh ./ ubuntu@15.235.193.186:/home/ubuntu/lunarlens/
+
+# Chandrayaan-2 products come from ISRO PRADAN, whose terms do not permit
+# redistribution. They are excluded above, and purged here in case an earlier
+# deploy predating that exclusion left a copy behind — .gitignore has no effect
+# on rsync, so the exclusion is the only thing keeping them off a public host.
+echo "🔒 Ensuring non-redistributable Chandrayaan-2 data is not on the server..."
+ssh ubuntu@15.235.193.186 "rm -rf /home/ubuntu/lunarlens/data/real/isro && echo '   ✓ verified absent'"
 
 echo "📦 Syncing pinned dependencies and warming the model cache on the VPS..."
 # Warm-up downloads the pinned DINOv2 repo + weights and loads SuperPoint/LightGlue
-# once, so the first judge doesn't sit through a 20-60 s cold start.
+# once, so the first visitor does not sit through a 20-60 s cold start.
 ssh ubuntu@15.235.193.186 "cd /home/ubuntu/lunarlens && \
     venv/bin/pip install -q -r requirements.txt && \
     venv/bin/python -c 'from src.pipeline import LunarRegistrationPipeline; LunarRegistrationPipeline()' >/dev/null 2>&1 && \
