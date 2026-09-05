@@ -30,11 +30,27 @@ MODEL_SIZE = "light"
 # ── MODEL CONFIGS ─────────────────────────────────────────────────────────────
 MODELS = {
     "light": {
-        "dinov2_variant": "dinov2_vits14",        # 85MB
+        # Prototype profile, sized for 8GB unified memory (M1/M2 base, CPU-only
+        # VPS). Larger DINOv2 variants and dense matchers (LoFTR/RoMa) do not
+        # fit alongside Streamlit + browser on 8GB and will swap during MC
+        # dropout -- see docs/ROADMAP.md for the upgrade path when a GPU host
+        # is available.
+        "dinov2_variant": "dinov2_vits14",         # 85MB
         "lightglue_features": "superpoint",        # SuperPoint + LightGlue
-        "max_keypoints": 1024,                     # Max keypoints per image
-        "max_image_size": 1024,                    # Downscale images to this
-        "mc_dropout_passes": 10,                   # Uncertainty estimation
+        # Bumped from 1024. LightGlue is O(N^2) in keypoints so this doubles
+        # the matcher's cost, but on MPS with SuperPoint outputs that is still
+        # sub-second per pair, and the extra tie-points measurably improve grid
+        # coverage on textured terrain.
+        "max_keypoints": 2048,
+        # Held at 1024. BENCHMARKS.md 8a: raising to 2400 moved inlier RMSE
+        # 0.883 -> 0.935 on the polar pair -- keypoint localisation is the
+        # binding constraint, not pixel count, so bigger images cost memory for
+        # no accuracy gain.
+        "max_image_size": 1024,
+        # Held at 10. Bumping to 20 pushed a Mode 1 run to 8s on M1 MPS while
+        # mean confidence stayed pegged at 0.999 -- the marginal information
+        # gain does not justify the added demo latency.
+        "mc_dropout_passes": 10,
         "sam_enabled": False,                      # Too heavy for 8GB
     },
     "full": {
