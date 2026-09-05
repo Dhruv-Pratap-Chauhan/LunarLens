@@ -78,7 +78,7 @@ class Bench:
         self.rows: list[dict] = []
 
     def run(self, name, src, ref, H_true, src_size, ref_size, hierarchical, kind,
-            scale_ratio=None):
+            scale_ratio=None, dense=False):
         src_img = load_image(src) if isinstance(src, str) else src
         ref_img = load_image(ref) if isinstance(ref, str) else ref
         t0 = time.time()
@@ -87,14 +87,15 @@ class Bench:
                 res = self.pipe.run(src_img, ref_img, save_visuals=False,
                                     enable_mc_dropout=False,
                                     enable_hierarchical=hierarchical,
+                                    force_dense=dense,
                                     scale_ratio=scale_ratio)
         except Exception as e:  # noqa: BLE001
             self.rows.append(dict(name=name, kind=kind, hierarchical=hierarchical,
-                                  status=f"error: {type(e).__name__}"))
+                                  dense=dense, status=f"error: {type(e).__name__}"))
             return
 
         rep, H = res["report"], res["homography"]
-        row = dict(name=name, kind=kind, hierarchical=hierarchical,
+        row = dict(name=name, kind=kind, hierarchical=hierarchical, dense=dense,
                    ratio_source="metadata" if scale_ratio is not None else "search",
                    seconds=round(time.time() - t0, 2),
                    candidates=rep.get("total_matches", 0),
@@ -170,6 +171,35 @@ def scale_sweep(bench: Bench, source_px: int = 1380, rotation_deg: float = 8.0,
                   scale_ratio=float(R))
 
 
+def dense_pass(bench: Bench, man: dict):
+    """
+    Every bundled dataset through the dense area estimator instead of sparse
+    features, so the two are directly comparable on identical pairs.
+
+    Dense matching is the fallback, not the default: it exists for pairs whose
+    illumination difference leaves no repeatable keypoints. Running it on pairs
+    that sparse matching handles well is how you find out what it costs.
+    """
+    m1 = man["mode1"]
+    bench.run(f"mode1: {m1['site']}", os.path.join(REAL_DIR, m1["source_image"]),
+              os.path.join(REAL_DIR, m1["reference_image"]), m1["H_truth"],
+              m1["source_size_px"], m1["reference_size_px"], False,
+              "cross-mission", dense=True)
+    m2 = man["mode2"]
+    for key, sensor in m2["sensors"].items():
+        bench.run(f"mode2: {sensor['meta']['instrument']}",
+                  os.path.join(REAL_DIR, sensor["image"]),
+                  os.path.join(REAL_DIR, m2["basemap_image"]), sensor["H_truth"],
+                  sensor["size_px"], m2["basemap"]["size_px"], False,
+                  "cross-mission", dense=True)
+    for g in man["gallery"]:
+        same = g["source"]["layer"] == g["reference"]["layer"]
+        bench.run(f"gallery: {g['key']}", os.path.join(REAL_DIR, g["source_image"]),
+                  os.path.join(REAL_DIR, g["reference_image"]), g["H_truth"],
+                  g["source_size_px"], g["reference_size_px"], False,
+                  "same-product" if same else "cross-mission", dense=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--controls", action="store_true", help="include same-product control pairs")
@@ -178,6 +208,8 @@ def main():
     ap.add_argument("--scale-sweep", action="store_true",
                     help="run the scale-gap sweep (scale isolated as the only variable)")
     ap.add_argument("--sweep-only", action="store_true", help="run only the scale sweep")
+    ap.add_argument("--dense", action="store_true",
+                    help="also run every dataset through the dense area estimator")
     args = ap.parse_args()
 
     bench = Bench()
@@ -214,6 +246,9 @@ def main():
         if args.controls:
             add_controls(bench, hier)
 
+    if args.dense:
+        dense_pass(bench, man)
+
     _report(bench, args)
 
 
@@ -223,7 +258,7 @@ def _report(bench: "Bench", args):
     print("\n" + hdr)
     print("-" * len(hdr))
     for r in bench.rows:
-        mode = "hier" if r["hierarchical"] else "flat"
+        mode = "dense" if r.get("dense") else ("hier" if r["hierarchical"] else "flat")
         if r["status"] != "ok":
             print(f"{r['name'][:40]:40s} {mode:6s} {r.get('kind',''):14s} "
                   f"{r.get('candidates',0):5d} {r.get('inliers',0):5d}  {r['status']}"

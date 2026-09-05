@@ -53,6 +53,20 @@ low-texture mare terrain yields few, clustered tie-points. Detector-free dense
 matchers correspond across a regular grid and produce matches in textureless
 regions where SuperPoint finds nothing.
 
+**A classical form of this already ships.** `src/dense_align.py` performs area
+correlation — FFT rotation search, then correlation-window tie-points — and runs
+automatically when sparse matching produces no accepted transform. It is what
+makes the Chandrayaan-2 south-polar case work at all: sparse matching is
+rejected 32 times out of 32 there, dense registers 8 of 8
+([BENCHMARKS.md §10](BENCHMARKS.md)).
+
+It is deliberately classical, and its limits are measured rather than assumed:
+it is *less* accurate than sparse matching wherever sparse matching works, its
+own scale search is coarse, and it needs three extra acceptance gates to avoid
+confident wrong answers. The learned dense matchers below replace the
+correlation step while keeping the same coarse search, verification and gates —
+they are an upgrade to an existing stage, not a new one.
+
 | Model | Why it fits this problem | Trade-off |
 |---|---|---|
 | **RoMa** | Currently the most robust dense matcher available, and it is built *on a frozen DINOv2 backbone* — the same features already loaded here. Strongest option for extreme illumination and viewpoint change. | Heaviest; needs real GPU memory |

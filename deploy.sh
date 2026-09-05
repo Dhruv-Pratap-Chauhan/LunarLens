@@ -16,6 +16,7 @@ rsync -avz --delete \
     --exclude '*.pptx' \
     --exclude 'Screenshot*.png' \
     --exclude 'data/real/.tilecache' \
+    --exclude 'data/real/.quickmap_tiles' \
     --exclude 'data/real/isro' \
     -e ssh ./ ubuntu@15.235.193.186:/home/ubuntu/lunarlens/
 

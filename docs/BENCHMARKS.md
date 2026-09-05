@@ -57,6 +57,7 @@ python benchmark.py --controls
 python benchmark.py --sweep-only                      # scale-gap sweep only
 python benchmark.py --controls --scale-sweep --json results.json
 python benchmark.py --flat-only                       # skip hierarchical pass
+python benchmark.py --dense --flat-only               # also run the dense estimator (§10)
 ```
 
 Configuration for the run below — Apple M-series, MPS backend, `MODEL_SIZE =
@@ -82,6 +83,13 @@ transform** — no rejections, no degenerate matrices.
 The pipeline is **sub-pixel** when ground truth is unambiguous. On
 cross-mission pairs it settles at roughly 3 px — and §5 shows that this is not
 pipeline error.
+
+Those 22 runs all use sparse feature matching, which handles every bundled pair.
+[§10](#10-dense-area-matching-at-the-lunar-south-pole) covers the case it cannot
+handle at all — Chandrayaan-2 OHRC at 84.9 S against a controlled polar
+basemap, where sparse matching is rejected **32 times out of 32** and dense area
+correlation registers **8 of 8**, agreeing with an independent reference to a
+median of 3.7 m.
 
 ---
 
@@ -499,3 +507,165 @@ metric and worth recording:
 
 Both are the kind of failure that a metric measuring only its own inliers can
 never surface, which is the argument for holding ground truth alongside it.
+
+---
+
+## 10. Dense area matching at the lunar south pole
+
+The hardest case in the project, and the one the dense estimator
+(`src/dense_align.py`, [ARCHITECTURE.md §5A](ARCHITECTURE.md)) was built for.
+
+### 10.1 The pair
+
+| | |
+|---|---|
+| Source | Chandrayaan-2 OHRC browse crop, `ch2_ohr_ncp_20260103T1005176450_d_img_d18`, 1200x1200 px at 2.64 m/px |
+| Location | 84.7-85.1 S, 24-26 E — four crops spanning ~4.5 km of one strip |
+| Reference | LROC NAC 1 m Polar Average Controlled Mosaic (`lnpole_avg`), and a hillshade rendered from LOLA topography (`qts_demstack`), both via `src/fetch_quickmap.py` |
+| Frame | South polar stereographic, `+proj=stere +lat_0=-90 +a=1737400` |
+| Scale gap | 1.34x |
+| Rotation | ~180 degrees — the strip runs opposite to the basemap's grid north |
+
+The georeferencing was verified by reassembling QuickMap's own on-screen view
+from tiles and confirming it matches the live service pixel-for-pixel, so
+nothing below rests on an assumed grid.
+
+### 10.2 Sparse matching fails, completely
+
+**32 runs, 32 rejections.** Four crops x two reference types x two reference
+resolutions (3.55 and 1.78 m/px) x two matching modes. Candidate counts ran
+6-48; geometrically consistent matches never exceeded **six**, against a
+minimum of 15.
+
+This is not a tuning failure. OHRC at 84.9 S is roughly half cast shadow at
+about one degree of sun elevation, while the NAC polar product is an *average*
+over many illuminations — it carries albedo and almost no shading. DINOv2 still
+recognises the terrain; the detector simply does not fire in the same places.
+
+Raising CLAHE (3, 5, 8), changing reference layer, and changing resolution were
+all tried. None moved it.
+
+### 10.3 Dense area correlation succeeds
+
+Same pairs, same acceptance gates, through the full pipeline:
+
+| Crop | Reference | Inliers | Inlier ratio | Tie-point RMSE | Coverage | Time |
+|---|---|---|---|---|---|---|
+| crop1 | NAC polar average | 194 | 0.99 | 0.940 px | 1.00 | 3.2 s |
+| crop1 | LOLA hillshade | 184 | 1.00 | 0.770 px | 1.00 | 2.8 s |
+| crop2 | NAC polar average | 196 | 1.00 | 0.905 px | 1.00 | 2.8 s |
+| crop2 | LOLA hillshade | 174 | 0.99 | 1.019 px | 1.00 | 2.7 s |
+| crop3 | NAC polar average | 130 | 0.99 | 0.952 px | 0.81 | 2.8 s |
+| crop3 | LOLA hillshade | 93 | 0.99 | 0.831 px | 0.81 | 2.7 s |
+| crop4 | NAC polar average | 173 | 0.94 | 1.341 px | 0.94 | 2.7 s |
+| crop4 | LOLA hillshade | 170 | 0.98 | 1.183 px | 1.00 | 2.7 s |
+
+**8/8, from 0/32.**
+
+### 10.4 Accuracy without a trusted ground truth
+
+There is no controlled truth for this pair — that is the whole problem, since
+the OHRC geolocation is what is in question. Two checks avoid the circularity.
+
+**Agreement between independent references.** The NAC mosaic measures albedo;
+the hillshade is rendered from LOLA topography. Different instruments, different
+physical quantities. Registering against each separately and comparing the two
+recovered transforms bounds the error:
+
+| Crop | Disagreement |
+|---|---|
+| crop1 | 0.77 px (2.7 m) |
+| crop2 | 0.74 px (2.6 m) |
+| crop3 | 1.23 px (4.4 m) |
+| crop4 | 1.03 px (3.7 m) |
+
+**Median 3.7 m**, roughly one reference pixel.
+
+**Known-warp control.** Warping a reference by an exact homography, decimating
+it, and registering it back measures the estimator with no archive in the loop:
+
+| Rotation | Decimation | Inliers | Inlier RMSE | GT RMSE |
+|---|---|---|---|---|
+| -173 deg | 1.34x | 172 | 0.183 px | **0.494 px** |
+| 0 deg | 1.34x | 196 | 0.171 px | **0.061 px** |
+| 20 deg | 2.0x | 157 | 0.217 px | **0.546 px** |
+| 90 deg | 4.0x | 196 | 0.558 px | 2.983 px |
+
+Sub-pixel to 2x; 4x is where a 366 px normalised source starts to run out of
+signal, the same pixel-count ceiling as §6a.
+
+### 10.5 What this measured about the data
+
+The recovered transforms say the strip's nominal geolocation is displaced by
+about **1.34 km**, consistently along its length:
+
+| Crop | Offset (east, north) |
+|---|---|
+| crop1 | (-337 m, +1293 m) |
+| crop2 | (-355 m, +1286 m) |
+| crop3 | (-337 m, +1303 m) |
+| crop4 | (-320 m, +1325 m) |
+
+Spread: ±18 m in x, ±32 m in y over 4.5 km of strip. That is a uniform bias, not
+noise — consistent with the PDS4 label's `isda:reference_data_used = System`,
+meaning predicted orbit and attitude with no ground control. Correcting exactly
+this is what registration to a controlled basemap is for.
+
+### 10.6 Where dense matching does *not* help
+
+Run against the bundled datasets — pairs sparse matching already handles — the
+dense estimator is clearly the weaker tool:
+
+| Dataset | Sparse GT RMSE | Dense |
+|---|---|---|
+| gallery: tycho_lola_wac | 3.505 px | 3.278 px |
+| gallery: aristarchus_feo_wac | 2.272 px | 8.021 px |
+| mode1: Tycho Crater | 3.206 px | rejected |
+| mode2: Terrain Camera (TC) | 2.806 px | rejected |
+| mode2: LOLA + Kaguya merged DEM | 1.532 px | rejected |
+| mode2: UVVIS multispectral | 2.383 px | rejected |
+| gallery: copernicus_kaguya_wac | 4.508 px | rejected |
+| gallery: apollo11_nac | 0.422 px | rejected |
+| gallery: marius_kaguya_wac | 3.791 px | rejected |
+
+This is why it is a **fallback**, not the default. It runs only when sparse
+matching produces no accepted transform.
+
+### 10.7 The gates that make the fallback safe
+
+A fallback that returns a confident wrong answer is worse than one that
+declines. Three dense-specific gates were added *because* measurement caught
+false positives, and each is named after what it caught:
+
+| Gate | Threshold | What it caught |
+|---|---|---|
+| Inlier ratio | 0.60 | UVVIS pair: 48% agreement, 127 px wrong |
+| Tie-point RMSE | 2.0 px | same pair, 3.4 px scatter |
+| Inlier coverage | 0.50 | LOLA+Kaguya pair: **80 inliers at 1.3 px scatter, 204 px wrong**, inliers occupying a quarter of the frame |
+
+The third is the instructive one. Inlier count, inlier ratio and RMSE all looked
+healthy; only the spatial distribution of the tie-points revealed a partial lock
+onto the wrong ground. Correct dense fits in §10.3 score 0.81-1.00 coverage,
+because the windows are laid out on a regular grid over the whole overlap.
+
+With all three active, the dense pass produces **no false positives** across the
+bundled datasets while retaining 8/8 on the polar pairs.
+
+### 10.8 Two bugs this exercise exposed
+
+Both silent, both found only by measuring against something independent:
+
+1. *Templates cut from an unrotated source.* Tie-point windows were taken from
+   the source and searched for in the reference, but template correlation cannot
+   see through rotation, and this pair sits at ~180 degrees. Every window failed
+   at every window size, with correlations of 0.09-0.26 that looked like a weak
+   signal rather than a bug. Warping the source into the reference frame first
+   raised window correlations to 0.5-0.85 and tie-point counts from 0 to ~190.
+2. *Raw correlation height used to choose scale.* Peak height is only comparable
+   between surfaces built from the same number of samples, so the scale search
+   always chose the smallest candidate — shrinking a 699 px source to 44 px and
+   reporting a "correlation" of 1.65, which is not even a possible value.
+   Replaced with a peak-to-sidelobe ratio, measured against each surface's own
+   noise.
+
+---

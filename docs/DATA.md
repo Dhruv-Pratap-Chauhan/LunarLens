@@ -525,6 +525,98 @@ geom = Geometry(parts["geometry"])           # lon/lat control points
 
 ---
 
+## 10a. Polar reference data: LROC QuickMap
+
+`src/fetch_quickmap.py`. Moon Trek's equirectangular grid is unusable above
+about 80 degrees latitude — a square patch of ground spans a wildly elongated
+box in degrees, and the products that matter at the pole are not published on
+that grid at all. LROC QuickMap serves the same region on a **south polar
+stereographic** grid, which is the projection the polar products are built in.
+
+This is the only route in the project to a controlled polar basemap, and it is
+what makes the Chandrayaan-2 south-polar registration in
+[BENCHMARKS.md §10](BENCHMARKS.md) possible.
+
+### Layers
+
+| Key | Layer | Kind | Native | Units |
+|---|---|---|---|---|
+| `nac_polar` | LROC NAC 1 m Polar Average Controlled Mosaic (`lnpole_avg`) | optical | 1 m | reflectance |
+| `lola_dem` | LOLA / stacked terrain elevation (`qts_demstack`) | topography | 5 m | metres |
+| `lola_slope` | LOLA / stacked terrain slope (`qts_demstack_slope`) | topography | 5 m | degrees |
+
+`nac_polar` is a USGS-controlled mosaic — the reference frame a Chandrayaan-2
+polar strip has to be brought into. Because it averages many acquisitions it
+carries albedo but almost no shading, which is precisely why sparse feature
+matching fails against a single grazing-lit frame.
+
+`lola_dem` returns **real elevations in metres**, so a hillshade can be rendered
+at any sun angle (`fetch_quickmap.hillshade`). Under grazing polar illumination
+the signal an OHRC frame shares with a basemap is the terrain rather than the
+albedo, which makes a synthetic hillshade a *better* reference than a real image.
+
+### Grid convention
+
+```
+projection   +proj=stere +lat_0=-90 +lon_0=0 +k=1 +a=1737400 +b=1737400
+grid extent  -931070 .. +931070 metres on both axes
+level z      2^z x 2^z tiles of 256 px
+resolution   2 * 931070 / (2^z * 256) metres per pixel
+col = floor((x + 931070) / span)
+row = floor((931070 - y) / span)        # row 0 is the +y (grid north) edge
+```
+
+| z | m/px | z | m/px |
+|---|---|---|---|
+| 10 | 7.104 | 13 | 0.888 |
+| 11 | 3.552 | 14 | 0.444 |
+| 12 | 1.776 | | |
+
+This grid was derived from the service's own layer catalogue and then
+**verified**: reassembling QuickMap's on-screen view from tiles reproduces the
+live service pixel-for-pixel. Nothing downstream rests on an assumed grid.
+
+### Tile format
+
+Tiles are requested as `.flt`: a 9-byte header (width and height as big-endian
+`uint32`, then a type byte) followed by 256x256 little-endian `float32`. That
+yields raw reflectance and raw elevation rather than a palette-rendered image,
+so no display stretch is baked into the data. Absent tiles are cached as empty
+so a sparse region is not re-requested.
+
+### Usage
+
+```bash
+# List layers and zoom levels
+python -m src.fetch_quickmap --list
+
+# A 4.3 km NAC polar patch at the Chandrayaan-2 target
+python -m src.fetch_quickmap --lat -85.07 --lon 25.86 --size 4300 --zoom 12
+
+# The same ground as a hillshade at a chosen sun angle
+python -m src.fetch_quickmap --layer lola_dem --lat -85.07 --lon 25.86 \
+    --size 4300 --zoom 11 --sun-azimuth 0 --sun-altitude 5
+```
+
+```python
+from src.fetch_quickmap import fetch_at_lonlat, hillshade, to_u8
+
+patch = fetch_at_lonlat("nac_polar", -85.07, 25.86, size_m=4300, zoom=12)
+image = to_u8(patch["array"])
+# (x0, y1, res_m) is a complete geotransform: pixel (j, i) -> projected metres
+x, y = patch["x0"] + j * patch["res_m"], patch["y1"] - i * patch["res_m"]
+```
+
+### Licensing
+
+LROC NAC products are NASA/GSFC/Arizona State University, public domain, as with
+the Moon Trek products. The controlled polar mosaic is credited to the USGS
+(Archinal et al., LPSC 2023, abstract #2333). QuickMap is operated by Intuitive
+Machines / Applied Coherent Technology; it is a public, unauthenticated service,
+and this client caches tiles locally rather than re-requesting them.
+
+---
+
 ## 11. Licensing and attribution
 
 | Product | Provider | Status |
@@ -533,7 +625,9 @@ geom = Geometry(parts["geometry"])           # lon/lat control points
 | Clementine UVVIS | NASA / USGS | Public domain (NASA data) |
 | Kaguya Terrain Camera | JAXA | Public domain for research; credit JAXA |
 | LOLA + Kaguya merged DEM | NASA / JAXA | Public domain (NASA data) |
-| Delivery | NASA Solar System Treks | Public NASA service |
+| LROC NAC Polar Average Controlled Mosaic | NASA / ASU, controlled by USGS | Public domain (NASA data) |
+| LOLA topography (stacked DEM) | NASA / GSFC | Public domain (NASA data) |
+| Delivery | NASA Solar System Treks; LROC QuickMap (polar) | Public services, unauthenticated |
 
 NASA does not require permission for its imagery but does ask for
 acknowledgement. Every image in the manifest carries a `credit` string; the

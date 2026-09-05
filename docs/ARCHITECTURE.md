@@ -381,6 +381,93 @@ so metrics and the correspondence visualisation share one consistent frame.
 
 ---
 
+## 5A. Dense area matching — when features do not exist
+
+`src/dense_align.py`. Scale bridging solves a *resolution* gap. This solves an
+*appearance* gap, which is a different failure and needs a different estimator.
+
+### 5A.1 The failure it addresses
+
+SuperPoint and LightGlue need repeatable **keypoints**. Two frames of the same
+ground under very different illumination do not have them: a crater that appears
+as a shadow-filled crescent in one image appears as a faint albedo ring in the
+other, and the detector fires in different places. No amount of CLAHE fixes
+this, because the problem is not contrast — it is that the two images are
+pictures of different physical quantities.
+
+Measured on Chandrayaan-2 OHRC at 84.9 S against LROC controlled polar products,
+the sparse path was rejected **32 times out of 32** — four crops, two reference
+types, two reference resolutions, both matching modes — never exceeding six
+geometrically consistent matches. DINOv2 still recognised the terrain
+semantically; the break is entirely in keypoint correspondence.
+
+### 5A.2 Why area correlation survives it
+
+What the two images do share is the terrain, and that signal is spread across
+every pixel rather than concentrated at interest points. A normalised
+correlation window integrates all of it, so it detects a correlation far too
+weak to produce a single stable keypoint.
+
+The signal also lives at **coarse spatial scales**. Between a grazing-lit frame
+and an illumination-averaged mosaic, an individual window peaks around 0.2-0.5,
+nowhere near the 0.8 typical of same-sensor imagery, and it disappears entirely
+under an aggressive high-pass. Early passes therefore run downsampled with a
+gentle high-pass, and later passes sharpen both.
+
+### 5A.3 Stages
+
+1. **Scale normalisation.** The finer image is resampled to the coarser one's
+   ground scale, from sensor GSD when known and by correlation search otherwise.
+   Whichever image is finer is the one resampled — a reference finer than the
+   source is just as common as the other way round.
+
+2. **Coarse search.** FFT cross-correlation of high-passed images over
+   candidate rotations, giving rotation and translation with no initial guess.
+   The angular search is **global**: a full-circle sweep at 4 degrees on a small
+   canvas, then a 0.5 degree refinement on a larger one. A polar strip can run
+   at any bearing relative to the basemap's grid north — Chandrayaan-2 over the
+   south pole sits within a degree of 180 — so assuming a small rotation is the
+   easiest way to make this stage silently fail.
+
+3. **Tie-point extraction.** The source is warped into the reference frame by
+   the current estimate, and a grid of windows cut from the *warped* image is
+   located individually in the reference, each peak refined to sub-pixel by a
+   parabola fit. Cutting the templates from the unwarped source instead makes
+   every window fail — template correlation cannot see through a rotation — and
+   it fails quietly, at every window size, which is what makes it worth naming.
+
+4. **Verification.** The tie-points go through exactly the same LO-RANSAC,
+   degeneracy rejection and reporting as the sparse path.
+
+Stage 4 is the reason stage 3 exists. An estimator that returned only a
+transform would have no residuals, and so no way to distinguish a good
+registration from a confident wrong one. Extracting real correspondences keeps
+the acceptance gates in §4 in force, and makes a dense result directly
+comparable with a sparse one.
+
+### 5A.4 Guarding against self-confirmation
+
+Windows are cut from an image already warped by the current estimate, so an
+implementation that measured no offset would trivially agree with its own seed —
+the same class of bug that once made the pre-warped refinement report an RMSE of
+5x10^-5 px. Two things prevent it here. Each window's position is measured
+independently against the reference, so its residual carries information the
+seed did not; and the correspondences are stored in original source and
+reference coordinates, so the RANSAC fit is to absolute positions rather than to
+offsets. A pass that cannot improve on its predecessor is discarded rather than
+accepted.
+
+### 5A.5 Where it sits
+
+The pipeline runs it as a **fallback**: sparse matching first, dense only when
+sparse produces no accepted transform (`enable_dense_fallback`, on by default),
+or directly via `force_dense`. Sparse matching is more accurate when it works,
+and it works on the large majority of pairs. The report names which estimator
+produced the result, and the dashboard says so explicitly rather than presenting
+a dense result as a keypoint one.
+
+---
+
 ## 6. Uncertainty estimation
 
 `src/uncertainty.py` — Monte Carlo Dropout, optional, on by default.
@@ -579,6 +666,7 @@ from the module location, so the code runs unchanged on any machine.
 | `src/matcher.py` | `LunarMatcher` — DINOv2 + SuperPoint + LightGlue |
 | `src/geometric_verify.py` | LO-RANSAC, `validate_homography`, acceptance gates, grid uniformity |
 | `src/scale_pyramid.py` | Scale-ratio estimation, common-GSD normalisation, pre-warped refinement |
+| `src/dense_align.py` | `DenseAreaMatcher` — global rotation search, FFT correlation, correlation-window tie-points |
 | `src/hierarchical.py` | Original 3-stage coarse-to-fine (retained; superseded for scale gaps) |
 | `src/uncertainty.py` | Monte Carlo Dropout confidence |
 | `src/registration.py` | Warping, alpha blend, false-colour overlay |
@@ -586,6 +674,7 @@ from the module location, so the code runs unchanged on any machine.
 | `src/visualize.py` | Correspondence rendering, dashboard figure |
 | `src/pipeline.py` | Orchestrates the six stages |
 | `src/fetch_lunar_data.py` | NASA Trek WMTS client, product catalogue, tile cache, local metric reprojection |
+| `src/fetch_quickmap.py` | LROC QuickMap south-polar tile client — NAC polar mosaic, LOLA topography, hillshade rendering |
 | `src/isro_pds4.py` | Chandrayaan-2 PDS4 ingestion — label, memory-mapped strip, geometry, reprojection |
 | `src/build_isro_data.py` | Builds datasets from Chandrayaan-2 products (git-ignored output) |
 | `src/build_demo_data.py` | Builds datasets, computes georeferenced ground truth |
@@ -666,9 +755,14 @@ tab never discards a completed run.
   equirectangular frame stretches a square patch of ground by more than tenfold.
   Products are resampled onto a local tangent-plane grid first; without that
   step, matching at the Chandrayaan-2 south-polar target region fails outright.
-- **Extreme illumination still defeats matching.** A polar OHRC acquisition
-  against Kaguya TC was rejected with four consistent matches: one frame is
-  dominated by shadow, the other evenly lit. DINOv2 similarity stayed at
-  0.72-0.77, so the terrain *is* recognised semantically — the failure is in
-  keypoint correspondence, which is the argument for dense matching
-  ([ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path)).
+- **Extreme illumination defeats *sparse* matching.** A polar OHRC acquisition
+  against an illumination-averaged basemap is rejected with a handful of
+  consistent matches: one frame is dominated by shadow, the other evenly lit.
+  DINOv2 similarity stays at 0.72-0.77, so the terrain *is* recognised
+  semantically — the failure is in keypoint correspondence. This is what
+  `src/dense_align.py` (§5A) exists for; those pairs now register, and the
+  remaining limitation is that dense matching is slower and is not attempted
+  until sparse matching has already failed.
+- **Dense matching has no independent scale search worth trusting.** Its
+  correlation-based ratio search is coarser than the sparse pyramid's. Supply
+  sensor GSDs where they are known.

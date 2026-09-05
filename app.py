@@ -375,6 +375,7 @@ def current_settings():
         "ransac_thresh": ransac_thresh,
         "enable_mc_dropout": enable_mc_dropout,
         "enable_hierarchical": enable_hierarchical,
+        "enable_dense_fallback": enable_dense_fallback,
     }
 
 
@@ -631,6 +632,10 @@ def render_results(results, key):
             st.metric("Ground-Truth Error", f"{g:.3f} px",
                       delta=f"max {report['gt_max']:.2f} px",
                       delta_color="normal" if g < 0.5 else "inverse")
+    est = report.get("estimator")
+    if est and "dense" in est:
+        st.info("Registered by **dense area correlation** — sparse feature matching found no transform for this pair. "
+                "This is the expected route for imagery whose illumination differs too much for repeatable keypoints.")
     if has_gt:
         st.caption("Inlier RMSE measures keypoint scatter and moves with the RANSAC threshold. "
                    "Ground-truth error compares the estimated transform with the exact warp used to build this pair — "
@@ -644,8 +649,14 @@ def render_results(results, key):
 
     # ── Correspondences ─────────────────────────────────────────────
     with tabs[0]:
-        st.subheader("SuperPoint + LightGlue correspondences")
+        dense_used = "dense" in (report.get("estimator") or "")
+        st.subheader("Correlation-window tie-points" if dense_used
+                     else "SuperPoint + LightGlue correspondences")
         st.caption("Green lines are RANSAC-verified inliers; blue lines were rejected as geometrically inconsistent. Up to 150 shown.")
+        if dense_used:
+            st.caption("Sparse keypoint matching found no transform for this pair, so these tie-points come from "
+                       "area correlation: a grid of windows located individually in the reference and refined to "
+                       "sub-pixel. They are verified by the same RANSAC and degeneracy checks as keypoint matches.")
         matches_vis = draw_matches_side_by_side(
             results["source_raw"], results["reference_raw"],
             results["match_result"]["source_keypoints"], results["match_result"]["reference_keypoints"],
@@ -799,6 +810,10 @@ with st.sidebar:
                                     help=f"{CFG['mc_dropout_passes']} stochastic descriptor passes → per-tie-point confidence.")
     enable_hierarchical = st.checkbox("Hierarchical coarse-to-fine", value=False,
                                       help="3-stage 256 → 512 → 1024 px matching. Recommended for large scale or viewpoint gaps.")
+    enable_dense_fallback = st.checkbox("Dense fallback when features fail", value=True,
+                                        help="If sparse keypoint matching finds no transform, retry with area correlation. "
+                                             "Recovers pairs whose illumination differs so much that no repeatable keypoints exist — "
+                                             "grazing-lit polar imagery against an illumination-averaged basemap, for instance.")
     st.markdown("---")
     st.markdown(f"<div class='ll-chip'>Engine <b>{DEVICE}</b></div><div style='height:6px'></div>"
                 f"<div class='ll-chip'>Model <b>{MODEL_SIZE}</b></div><div style='height:6px'></div>"

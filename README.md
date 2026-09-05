@@ -61,6 +61,27 @@ anyone mosaicking products from both.
 That disagreement is exactly the class of problem multi-sensor registration
 exists to solve, and the system is measuring it.
 
+### When features fail entirely: the lunar south pole
+
+Chandrayaan-2 OHRC at 84.9°S is roughly half cast shadow at about one degree of
+sun elevation. The LROC controlled polar basemap is an *average* over many
+illuminations — albedo, almost no shading. Sparse keypoint matching does not
+degrade on this pair, it stops working: **32 runs, 32 rejections**, across four
+crops, two reference types, two resolutions and both matching modes, never
+exceeding six geometrically consistent matches.
+
+Dense area correlation registers **8 of 8** of the same pairs. Its accuracy is
+bounded without any assumed ground truth, by registering against two
+independent references — the NAC albedo mosaic and a hillshade rendered from
+LOLA topography — and comparing the results: **median 3.7 m**, about one
+reference pixel.
+
+What that measured: the strip's nominal geolocation is displaced by a uniform
+**1.34 km**, holding to ±32 m along 4.5 km of the strip. The PDS4 label records
+`isda:reference_data_used = System` — predicted orbit and attitude, no ground
+control. Correcting exactly that is what registration to a controlled basemap is
+for. Full detail in [docs/BENCHMARKS.md §10](docs/BENCHMARKS.md).
+
 ---
 
 ## Bridging the sensor scale gap
@@ -96,7 +117,11 @@ realistic frame size and is registered *through* TMC-2 instead.
 source (moving) ─┐
                  ├─▶ CLAHE ─▶ DINOv2 ─▶ SuperPoint ─▶ LightGlue ─▶ LO-RANSAC ─▶ H
 reference (fixed)┘           semantic   keypoints     matching     + geometric
-                             similarity                            acceptance gates
+                     │       similarity                            acceptance gates
+                     │                                                    │
+                     │                            no transform accepted   │
+                     └──▶ dense area correlation ◀────────────────────────┘
+                          FFT rotation search → correlation-window tie-points
 ```
 
 | Component | Role | Licence |
@@ -106,6 +131,7 @@ reference (fixed)┘           semantic   keypoints     matching     + geometric
 | **LightGlue** | Attention-based matching between keypoint sets | Apache-2.0 |
 | **LO-RANSAC** (`USAC_ACCURATE`) | Geometric verification and outlier rejection | Apache-2.0 (OpenCV) |
 | **MC Dropout** | Per-tie-point confidence from stochastic passes | — |
+| **Dense area correlation** | Fallback for pairs with no repeatable keypoints — global rotation search, FFT correlation, correlation-window tie-points | Apache-2.0 (OpenCV) |
 
 All models are open-source and run locally. No cloud APIs, no keys; fully
 offline after first setup.
@@ -266,6 +292,7 @@ src/
   matcher.py                DINOv2 + SuperPoint + LightGlue
   geometric_verify.py       LO-RANSAC, degeneracy rejection, acceptance gates
   scale_pyramid.py          Scale-ratio recovery, common-GSD normalisation, refinement
+  dense_align.py            Dense area correlation — the fallback when features fail
   hierarchical.py           Original coarse-to-fine (retained)
   uncertainty.py            Monte Carlo Dropout confidence
   preprocessing.py          CLAHE illumination normalisation
@@ -274,6 +301,7 @@ src/
   visualize.py              Correspondence and dashboard rendering
   data_loader.py            Loading, normalisation, resizing
   fetch_lunar_data.py       NASA Trek WMTS client and product catalogue
+  fetch_quickmap.py         LROC QuickMap polar client — NAC polar mosaic, LOLA topography
   build_demo_data.py        Dataset construction with georeferenced ground truth
   generate_sample_data.py   Synthetic control pair
   extract_pds_patch.py      Memory-mapped PDS4 .img reader

@@ -33,3 +33,6 @@ data/real/.tilecache/
 # Chandrayaan-2 products from ISRO PRADAN — not redistributable.
 # Rebuilt locally by `python -m src.build_isro_data`.
 data/real/isro/
+
+# LROC QuickMap polar tile cache (regenerated on demand)
+data/real/.quickmap_tiles/

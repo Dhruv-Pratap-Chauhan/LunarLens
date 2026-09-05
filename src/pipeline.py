@@ -25,6 +25,7 @@ from src.visualize import draw_matches_side_by_side, plot_registration_dashboard
 from src.uncertainty import estimate_uncertainty
 from src.hierarchical import HierarchicalMatcher
 from src.scale_pyramid import ScalePyramidMatcher
+from src.dense_align import DenseAreaMatcher
 
 
 class LunarRegistrationPipeline:
@@ -40,6 +41,7 @@ class LunarRegistrationPipeline:
         self.matcher = LunarMatcher(device=device)
         self.hierarchical = HierarchicalMatcher(self.matcher)
         self.scale_pyramid = ScalePyramidMatcher(self.matcher)
+        self.dense = DenseAreaMatcher()
         self.cfg = get_model_config()
         print("✅ Pipeline ready.\n")
 
@@ -53,6 +55,8 @@ class LunarRegistrationPipeline:
         ransac_thresh: float = None,
         enable_mc_dropout: bool = True,
         enable_hierarchical: bool = False,
+        enable_dense_fallback: bool = True,
+        force_dense: bool = False,
         scale_ratio: float | None = None,
         source_gsd: float | None = None,
         reference_gsd: float | None = None,
@@ -72,6 +76,13 @@ class LunarRegistrationPipeline:
             enable_hierarchical: Route matching through the scale-bridging
                 pyramid (scale normalisation + pre-warped refinement) instead
                 of a single full-resolution pass.
+            enable_dense_fallback: When sparse feature matching produces no
+                accepted transform, retry with dense area correlation. Two
+                frames of the same ground under very different illumination
+                have no repeatable keypoints, but they still correlate — see
+                src/dense_align.py.
+            force_dense: Skip sparse matching entirely and go straight to the
+                dense estimator.
             scale_ratio: (reference GSD / source GSD) when known. Values > 1
                 mean the source is finer. If None and the bridge is enabled,
                 the ratio is recovered by search.
@@ -129,32 +140,46 @@ class LunarRegistrationPipeline:
         # ── 3. Feature Matching (DINOv2 + SuperPoint + LightGlue) ─────
         _step(3, "DINOv2 cross-modal analysis + SuperPoint/LightGlue matching")
         hierarchical_stages = None
+        dense_stages = None
+        estimator = "sparse features (SuperPoint + LightGlue)"
 
         scale_info = None
 
-        if enable_hierarchical:
-            # Sensor GSDs, when known, define the scale ratio exactly — far more
-            # reliable than recovering it from the images.
-            if scale_ratio is None and source_gsd and reference_gsd:
-                scale_ratio = float(reference_gsd) / float(source_gsd)
-                print(f"      Scale ratio from sensor GSD: {scale_ratio:.2f}x "
-                      f"({source_gsd:g} m/px -> {reference_gsd:g} m/px)")
+        # The scale ratio is quoted against the images as stored, but ingestion
+        # downsamples anything larger than max_image_size and matching happens
+        # at that working resolution. Rebase once, here, so every estimator that
+        # consumes the ratio sees the same, correct number.
+        if scale_ratio is None and source_gsd and reference_gsd:
+            scale_ratio = float(reference_gsd) / float(source_gsd)
+            print(f"      Scale ratio from sensor GSD: {scale_ratio:.2f}x "
+                  f"({source_gsd:g} m/px -> {reference_gsd:g} m/px)")
+        if scale_ratio is not None:
+            fs = source_orig.shape[1] / source_raw.shape[1]
+            fr = reference_orig.shape[1] / reference_raw.shape[1]
+            working_ratio = scale_ratio * fr / fs
+            if abs(working_ratio - scale_ratio) > 1e-6:
+                print(f"      Rebased to working resolution: "
+                      f"{scale_ratio:.2f}x -> {working_ratio:.2f}x "
+                      f"(source /{fs:.2f}, reference /{fr:.2f})")
+            scale_ratio = working_ratio
 
-            # Sensor GSD describes the images as stored, but ingestion downsamples
-            # anything larger than max_image_size. Matching happens at the working
-            # resolution, so the ratio has to be rebased into it — exactly as the
-            # ground-truth matrix is. Skipping this over-normalises the source and
-            # makes the scale bridge perform worse than no bridge at all.
-            if scale_ratio is not None:
-                fs = source_orig.shape[1] / source_raw.shape[1]
-                fr = reference_orig.shape[1] / reference_raw.shape[1]
-                working_ratio = scale_ratio * fr / fs
-                if abs(working_ratio - scale_ratio) > 1e-6:
-                    print(f"      Rebased to working resolution: "
-                          f"{scale_ratio:.2f}x -> {working_ratio:.2f}x "
-                          f"(source /{fs:.2f}, reference /{fr:.2f})")
-                scale_ratio = working_ratio
-
+        if force_dense:
+            print("      Dense area correlation (requested directly)...")
+            dense_result = self.dense.match(
+                source_prep, reference_prep,
+                scale_ratio=scale_ratio, ransac_threshold=ransac_thresh)
+            match_result = dense_result["match_result"]
+            verify_result = dense_result["verify_result"]
+            H = verify_result.get("homography")
+            dense_stages = dense_result.get("stages", [])
+            estimator = "dense area correlation"
+            scale_info = {"scale_ratio_used": dense_result.get("scale_ratio_used"),
+                          "scale_search": [],
+                          "scale_ratio_source": ("metadata"
+                                                 if (source_gsd and reference_gsd)
+                                                 else "supplied" if scale_ratio is not None
+                                                 else "estimated")}
+        elif enable_hierarchical:
             print("      Using scale-bridging pyramid (normalise scale, then refine)...")
             hier_result = self.scale_pyramid.match(
                 source_prep, reference_prep,
@@ -190,6 +215,41 @@ class LunarRegistrationPipeline:
             H = verify_result["homography"]
             print(f"      Verified {verify_result['num_inliers']} inliers "
                   f"({verify_result['inlier_ratio']*100:.1f}%).")
+
+        # Sparse matching needs repeatable keypoints. Where illumination differs
+        # enough that the detector fires in different places — a grazing-lit
+        # polar frame against an illumination-averaged basemap — it returns a
+        # handful of matches and nothing survives verification. Area correlation
+        # does not depend on keypoints at all, so it is worth a second attempt
+        # before declaring the pair unregisterable.
+        if H is None and enable_dense_fallback and not force_dense:
+            sparse_reason = (verify_result or {}).get("rejection_reason")
+            print(f"      Sparse matching did not produce a transform "
+                  f"({sparse_reason}).")
+            print("      Retrying with dense area correlation...")
+            dense_result = self.dense.match(
+                source_prep, reference_prep,
+                scale_ratio=scale_ratio, ransac_threshold=ransac_thresh)
+            dense_stages = dense_result.get("stages", [])
+            if dense_result["verify_result"].get("homography") is not None:
+                match_result = dense_result["match_result"]
+                verify_result = dense_result["verify_result"]
+                H = verify_result["homography"]
+                estimator = "dense area correlation (sparse fallback)"
+                scale_info = dict(scale_info or {})
+                scale_info.setdefault("scale_ratio_used",
+                                      dense_result.get("scale_ratio_used"))
+                print(f"      Dense fallback verified {verify_result['num_inliers']} "
+                      f"inliers ({verify_result['inlier_ratio']*100:.1f}%).")
+            else:
+                # Keep the sparse rejection reason as the headline and record the
+                # dense one alongside it, so the failure report says that both
+                # estimators were tried rather than only naming the last one.
+                verify_result = dict(verify_result or {})
+                verify_result["dense_rejection_reason"] = \
+                    dense_result["verify_result"].get("rejection_reason")
+                print("      Dense fallback also found no transform: "
+                      f"{verify_result['dense_rejection_reason']}")
 
         # ── 5. Monte Carlo Dropout Uncertainty Estimation ──────────────
         uncertainty_result = None
@@ -249,6 +309,11 @@ class LunarRegistrationPipeline:
         if hierarchical_stages:
             report["hierarchical_stages"] = hierarchical_stages
 
+        # Which estimator produced the result, and what the dense stage did.
+        report["estimator"] = estimator
+        if dense_stages:
+            report["dense_stages"] = dense_stages
+
         print_report(report)
 
         # ── Visualizations ─────────────────────────────────────────────
@@ -293,4 +358,6 @@ class LunarRegistrationPipeline:
             "matches_vis": matches_vis,
             "uncertainty_result": uncertainty_result,
             "hierarchical_stages": hierarchical_stages,
+            "dense_stages": dense_stages,
+            "estimator": estimator,
         }
