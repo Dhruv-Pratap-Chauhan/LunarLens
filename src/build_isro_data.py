@@ -94,13 +94,21 @@ def _save(img: np.ndarray, path: str) -> str:
     return path
 
 
-def build_ohrc_scale_pair(product: dict, patch_px: int = 6000,
+def build_self_scale_pair(product: dict, payload: str, patch_px: int = 6000,
                           ratio: float = 10.0, rotation_deg: float = 9.0,
                           verbose: bool = True) -> dict | None:
     """
-    OHRC at full resolution against a decimated copy of the same acquisition.
+    Any single-band Chandrayaan-2 payload, at full resolution, against a
+    decimated copy of the same acquisition.
 
-    ISRO ships a browse image that is a 10x decimation of the strip, so this
+    This needs no second product and no spatial matching: the reference is
+    built from the source itself, so any one download is enough to produce a
+    fully validated real-data result. It is how the original OHRC result was
+    built, generalised to any 2D payload (OHRC, TMC-2 — not IIRS, whose .qub
+    is a 3D spectral cube with a different on-disk layout and is not read by
+    this function; see discover_products()/parse_label() before extending it).
+
+    ISRO ships a browse image that is a ~10x decimation of the strip, so this
     ratio is the mission's own, not an invented one. Ground truth is the
     composition of that decimation with a documented rotation standing in for
     pointing error, and is therefore exact.
@@ -108,6 +116,11 @@ def build_ohrc_scale_pair(product: dict, patch_px: int = 6000,
     label, geom = _load(product)
     img_path = product["parts"]["img"]
     if not img_path or not os.path.exists(img_path):
+        return None
+    if label.get("bands", 1) > 1:
+        if verbose:
+            print(f"  {payload}: {label['bands']}-band cube, not a simple 2D raster — skipped "
+                  f"(needs per-band handling not yet implemented)")
         return None
 
     line0 = max(0, label["lines"] // 2 - patch_px // 2)
@@ -131,16 +144,18 @@ def build_ohrc_scale_pair(product: dict, patch_px: int = 6000,
         H_truth = H_truth @ np.diag([store_scale, store_scale, 1.0])
 
     sx, sy, lon, lat = geom.in_window(*window)
-    sp = _save(src, os.path.join(ISRO_DIR, "ohrc_scale_source.png"))
-    rp = _save(ref, os.path.join(ISRO_DIR, "ohrc_scale_reference.png"))
+    slug = payload.lower().replace("-", "")
+    sp = _save(src, os.path.join(ISRO_DIR, f"{slug}_scale_source.png"))
+    rp = _save(ref, os.path.join(ISRO_DIR, f"{slug}_scale_reference.png"))
+    gsd = PAYLOAD_GSD.get(payload, 1.0)
 
     if verbose:
-        print(f"  OHRC scale pair: source {src.shape[1]}x{src.shape[0]} "
+        print(f"  {payload} scale pair: source {src.shape[1]}x{src.shape[0]} "
               f"-> reference {ref.shape[1]}x{ref.shape[0]}  ({ratio:g}x)")
 
     return {
-        "key": "ohrc_scale",
-        "name": "Chandrayaan-2 OHRC — 10x resolution gap",
+        "key": f"{slug}_scale",
+        "name": f"Chandrayaan-2 {payload} — {ratio:g}x resolution gap",
         "source_image": os.path.relpath(sp, REAL_DIR),
         "reference_image": os.path.relpath(rp, REAL_DIR),
         "source_size_px": [int(src.shape[1]), int(src.shape[0])],
@@ -149,14 +164,14 @@ def build_ohrc_scale_pair(product: dict, patch_px: int = 6000,
         "scale_ratio": float(ratio),
         "applied_warp": {"rotation_deg": rotation_deg, "scale": 1.0},
         "product": os.path.basename(product["dir"]),
-        "payload": "OHRC",
-        "source_gsd_m": PAYLOAD_GSD["OHRC"] * store_scale,
-        "reference_gsd_m": PAYLOAD_GSD["OHRC"] * ratio,
+        "payload": payload,
+        "source_gsd_m": gsd * store_scale,
+        "reference_gsd_m": gsd * ratio,
         "window": list(window),
         "center_deg": {"lat": float(np.mean(lat)) if len(lat) else None,
                        "lon": float(np.mean(lon)) if len(lon) else None},
         "description": (
-            "A patch of a real OHRC strip registered against a 10x decimated copy "
+            f"A patch of a real {payload} strip registered against a {ratio:g}x decimated copy "
             "of the same acquisition — the decimation ratio ISRO's own browse "
             "product uses. Real Chandrayaan-2 imagery, exact ground truth."
         ),
@@ -258,19 +273,36 @@ def build(force: bool = False, verbose: bool = True) -> dict | None:
               ", ".join(f"{k} x{len(v)}" for k, v in products.items()))
 
     datasets, files = [], []
-    if "OHRC" in products:
-        rec = build_ohrc_scale_pair(products["OHRC"][0], verbose=verbose)
+
+    # A self-scale pair needs only one product and no spatial matching — build
+    # one for every payload available, so real-data validation does not depend
+    # on finding an overlapping pair. IIRS's spectral cube is skipped inside
+    # the function until it has its own reader; a failure there must not stop
+    # OHRC/TMC-2 from being built.
+    for payload in ("OHRC", "TMC-2", "IIRS"):
+        if payload not in products:
+            continue
+        try:
+            rec = build_self_scale_pair(products[payload][0], payload, verbose=verbose)
+        except Exception as e:  # noqa: BLE001 — one payload's failure must not sink the rest
+            if verbose:
+                print(f"  {payload} self-scale pair failed: {type(e).__name__}: {e}")
+            rec = None
         if rec:
             datasets.append(rec)
 
-    for ref_payload in ("TMC-2", "IIRS"):
-        if "OHRC" in products and ref_payload in products:
-            rec = build_cross_sensor_pair(products["OHRC"][0], products[ref_payload][0],
-                                          verbose=verbose)
-            if rec:
-                datasets.append(rec)
-    if "TMC-2" in products and "IIRS" in products:
-        rec = build_cross_sensor_pair(products["TMC-2"][0], products["IIRS"][0], verbose=verbose)
+    # Cross-sensor pairs need spatial overlap, which is not guaranteed —
+    # attempted opportunistically, never required.
+    pairs = [("OHRC", "TMC-2"), ("OHRC", "IIRS"), ("TMC-2", "IIRS")]
+    for a, b in pairs:
+        if a not in products or b not in products:
+            continue
+        try:
+            rec = build_cross_sensor_pair(products[a][0], products[b][0], verbose=verbose)
+        except Exception as e:  # noqa: BLE001 — an unmatched pair must not sink the build
+            if verbose:
+                print(f"  {a}->{b} cross-sensor pair failed: {type(e).__name__}: {e}")
+            rec = None
         if rec:
             datasets.append(rec)
 
