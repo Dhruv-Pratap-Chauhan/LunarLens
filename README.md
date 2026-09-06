@@ -132,6 +132,7 @@ reference (fixed)┘           semantic   keypoints     matching     + geometric
 | **LO-RANSAC** (`USAC_ACCURATE`) | Geometric verification and outlier rejection | Apache-2.0 (OpenCV) |
 | **MC Dropout** | Per-tie-point confidence from stochastic passes | — |
 | **Dense area correlation** | Fallback for pairs with no repeatable keypoints — global rotation search, FFT correlation, correlation-window tie-points | Apache-2.0 (OpenCV) |
+| **GDAL** (via rasterio) | GeoTIFF output with lunar CRS; windowed reads of 1 GB+ PDS4 products | MIT / BSD |
 
 All models are open-source and run locally. No cloud APIs, no keys; fully
 offline after first setup.
@@ -302,6 +303,7 @@ src/
   data_loader.py            Loading, normalisation, resizing
   fetch_lunar_data.py       NASA Trek WMTS client and product catalogue
   fetch_quickmap.py         LROC QuickMap polar client — NAC polar mosaic, LOLA topography
+  geotiff_io.py             GeoTIFF output with lunar CRS; windowed GDAL reads of 1 GB+ products
   build_demo_data.py        Dataset construction with georeferenced ground truth
   generate_sample_data.py   Synthetic control pair
   extract_pds_patch.py      Memory-mapped PDS4 .img reader

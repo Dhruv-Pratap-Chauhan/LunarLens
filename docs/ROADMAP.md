@@ -308,14 +308,31 @@ an estimable parameter rather than an error floor.
 *Success:* loop-closure error near zero across a chain of three or more
 products; a reported estimate of the LRO-to-Kaguya systematic offset.
 
-### 3.4 Georeferenced output products
+### 3.4 Georeferenced output products — **partly shipped**
 
-Emit GeoTIFF with correct lunar CRS (IAU Moon 2000) rather than plain PNG, so
-results open directly in QGIS, ArcGIS or ISIS. Add PDS4-compliant labels for
-archive submission.
+`src/geotiff_io.py` now emits GeoTIFF with the correct lunar CRS, tiled with
+internal overviews, so a registered product opens directly in QGIS or ArcGIS on
+the right patch of ground. Verified: exporting the Tycho pair and reading the
+corner coordinates back reproduces the manifest bounding box to **0.0 m**.
+
+Two CRS definitions are supported, both spherical per the IAU convention
+(using an ellipsoid would silently shift every coordinate by tens of metres):
+
+```
+equirectangular  +proj=eqc  +lat_ts=0 +lat_0=0 +lon_0=0 +a=1737400 +b=1737400
+south polar      +proj=stere +lat_0=-90 +lon_0=0 +k=1 +a=1737400 +b=1737400
+```
+
+The dashboard offers the export as a download whenever the reference declares a
+geotransform — Trek patches carry a lat/lon bounding box, QuickMap patches carry
+a projected origin and pixel size. A judge's own upload has neither, so no
+button appears rather than a wrong one.
+
+**Still to do:** PDS4-compliant output labels for archive submission, and
+Cloud-Optimised GeoTIFF (COG) layout for streaming access.
 
 *Success:* an output product loads in QGIS at the correct lunar coordinates
-without manual georeferencing.
+without manual georeferencing. **Met for GeoTIFF; PDS4 labels outstanding.**
 
 ### 3.5 Batch and service interfaces
 

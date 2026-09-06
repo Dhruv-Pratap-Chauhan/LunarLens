@@ -146,6 +146,12 @@ commits:
 Tracking a branch for either would mean an upstream push changes what executes
 on the server, with no local change and no review.
 
+**rasterio** is a normal PyPI dependency and needs no special handling: its
+wheels bundle GDAL, so there is no `brew install gdal`, no system library to
+version-match, and no build step on the VPS. If it is ever unavailable on a
+target platform, `src/geotiff_io.py` reports a clear message and the rest of the
+pipeline runs unchanged — GeoTIFF export is the only feature lost.
+
 ### Web application
 
 Configured in `.streamlit/config.toml`:

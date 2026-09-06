@@ -428,7 +428,25 @@ def effective_settings(gsd=None):
     return settings, ratio
 
 
-def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None):
+def reference_grid(ref_meta, size_px):
+    """
+    Geotransform for a reference patch, when the dataset declares one.
+
+    Trek patches carry a lat/lon bounding box, which on the IAU Moon sphere is a
+    complete equirectangular geotransform. Pairs without one (a judge's own
+    upload) return None and simply do not get a GeoTIFF export.
+    """
+    try:
+        if not ref_meta or "bbox_deg" not in ref_meta:
+            return None
+        from src.geotiff_io import equirect_grid
+        return equirect_grid(ref_meta["bbox_deg"], size_px[0], size_px[1])
+    except Exception:  # noqa: BLE001 — an optional export must never block a run
+        return None
+
+
+def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None,
+                  ref_meta=None, ref_size_px=None):
     settings, ratio = effective_settings(gsd)
     if ratio is not None and settings["enable_hierarchical"] and not current_settings()["enable_hierarchical"]:
         st.caption(f"This pair declares a {ratio:.1f}x resolution gap, so scale bridging "
@@ -436,10 +454,16 @@ def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None):
     res = attach_ground_truth(run_with_status(src, ref, label, settings, gsd=gsd), gt)
     if res is None:
         st.session_state.pop(f"{key}_results", None)
+        st.session_state.pop(f"{key}_reference_grid", None)
     else:
         st.session_state[f"{key}_results"] = {"results": res, "settings": settings,
                                               "label": label, "source_id": source_id,
                                               "gsd": gsd}
+        grid = reference_grid(ref_meta, ref_size_px) if ref_size_px else None
+        if grid:
+            st.session_state[f"{key}_reference_grid"] = grid
+        else:
+            st.session_state.pop(f"{key}_reference_grid", None)
 
 
 def show_stored(key, source_id=None):
@@ -581,6 +605,48 @@ def rmse_tier(rmse):
 # ═══════════════════════════════════════════════════════════════════════════
 # RESULTS RENDERER (shared by all modes)
 # ═══════════════════════════════════════════════════════════════════════════
+def _geotiff_download(key, results):
+    """
+    Offer the registered product as a GeoTIFF when its reference is georeferenced.
+
+    The warped source lives in the reference's pixel frame, so it inherits the
+    reference's affine transform exactly — that is what turns a warped array
+    into something a GIS can place. Pairs without a known grid (a judge's own
+    upload, say) simply do not get the button.
+    """
+    grid = st.session_state.get(f"{key}_reference_grid")
+    if not grid or results.get("homography") is None:
+        return
+    try:
+        import os as _os
+        import tempfile
+        from src.geotiff_io import HAVE_RASTERIO, status, write_registered
+        if not HAVE_RASTERIO:
+            st.caption(status())
+            return
+        warped = results["warped_source"]
+        if warped.dtype != np.uint8:
+            warped = np.clip(warped * 255.0, 0, 255).astype(np.uint8)
+        # The pipeline works downsampled; rebase the grid to the worked resolution.
+        scale = grid["width_px"] / results["reference_raw"].shape[1]
+        patch = {"x0": grid["x0"], "y1": grid["y1"],
+                 "res_m": grid["res_m"] * scale, "crs": grid["crs"]}
+        with tempfile.TemporaryDirectory() as td:
+            path = _os.path.join(td, f"lunarlens_{key}.tif")
+            write_registered(path, warped, patch)
+            with open(path, "rb") as fh:
+                blob = fh.read()
+        st.download_button(
+            "Download registered product (GeoTIFF)", data=blob,
+            file_name=f"lunarlens_registered_{key}.tif", mime="image/tiff",
+            key=f"tif_{key}",
+        )
+        st.caption(f"Georeferenced to {grid['crs_label']} at "
+                   f"{patch['res_m']:.2f} m/px — opens in QGIS on the right ground.")
+    except Exception as e:  # noqa: BLE001 — an export must never break the report
+        st.caption(f"GeoTIFF export unavailable: {type(e).__name__}: {e}")
+
+
 def render_results(results, key):
     report = results["report"]
     rmse = report["rmse"]
@@ -764,6 +830,11 @@ def render_results(results, key):
                 file_name=f"lunarlens_report_{key}.json", mime="application/json", key=f"dl_{key}",
             )
 
+            # A PNG overlay shows a registration; a GeoTIFF is a product someone
+            # can open in QGIS on the right patch of ground. Offered only when
+            # the reference carries a known geotransform.
+            _geotiff_download(key, results)
+
     # ── Coarse-to-Fine ──────────────────────────────────────────────
     if stages:
         with tabs[5]:
@@ -895,7 +966,9 @@ if "Quick Demo" in selected_mode:
     c2.image(load_image(q_ref), caption="Reference — fixed basemap", width="stretch")
 
     if st.button("Run registration", type="primary", key="run_m1"):
-        run_and_store("m1", q_src, q_ref, q_label, gt=q_gt)
+        run_and_store("m1", q_src, q_ref, q_label, gt=q_gt,
+                      ref_meta=(m1 or {}).get("reference"),
+                      ref_size_px=(m1 or {}).get("reference_size_px"))
     show_stored("m1")
 
 

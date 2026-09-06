@@ -468,6 +468,59 @@ a dense result as a keypoint one.
 
 ---
 
+## 5B. Georeferenced I/O
+
+`src/geotiff_io.py`. Optional — the module degrades to a clear message rather
+than an import error when rasterio is absent, so the rest of the pipeline runs
+unchanged on a machine without it.
+
+### 5B.1 Why a PNG overlay is not a product
+
+Until this module the pipeline consumed pixels and emitted pixels. That is
+enough to *show* a registration but not to *use* one. A registered OHRC frame
+becomes useful downstream only when it carries the coordinate reference system
+and affine transform saying where each pixel landed — which is what lets someone
+open it in QGIS, ArcGIS or Earth Engine and have it fall on the right ground.
+
+### 5B.2 Output
+
+`write_geotiff()` writes tiled GeoTIFF with internal overviews. Both matter:
+tiling lets a GIS read a sub-region without streaming the file, and overviews let
+it draw a zoomed-out view from a decimated level. Without them a large product is
+correct but unusable.
+
+`write_registered()` is the one that matters operationally. After
+`register_images`, the warped source occupies the reference's pixel frame — same
+size, same grid — so it inherits the reference's transform exactly. That single
+fact is what turns a warped array into a georeferenced product.
+
+Two CRS definitions, both **spherical**, per the IAU convention for the Moon.
+Using an ellipsoid here would silently shift every coordinate by tens of metres:
+
+| Frame | PROJ definition |
+|---|---|
+| Equirectangular (Trek) | `+proj=eqc +lat_ts=0 +lat_0=0 +lon_0=0 +a=1737400 +b=1737400` |
+| South polar (QuickMap) | `+proj=stere +lat_0=-90 +lon_0=0 +k=1 +a=1737400 +b=1737400` |
+
+Verified rather than assumed: exporting the Tycho pair and reading its corner
+coordinates back reproduces the manifest bounding box to **0.0 m** in both axes.
+
+### 5B.3 Reading large products
+
+GDAL's PDS4 driver reads a Chandrayaan-2 OHRC strip — 12000 x 101075 uint8,
+**1.21 GB** — directly from its `.xml` label, windowed. A 1200 x 1200 patch
+touches ~1.4 MB rather than materialising the array.
+
+`src/isro_pds4.py` does the same with `np.memmap` and is retained as the
+dependency-free path. This one additionally understands ISIS3 cubes and the
+label's own georeferencing, which is what the 4096-px tiled processing in
+[ROADMAP.md](ROADMAP.md) will need.
+
+Pass the **label**, not the `.img` — the label carries the array shape, storage
+type and band layout, and the driver follows it to the detached data file.
+
+---
+
 ## 6. Uncertainty estimation
 
 `src/uncertainty.py` — Monte Carlo Dropout, optional, on by default.
@@ -675,6 +728,7 @@ from the module location, so the code runs unchanged on any machine.
 | `src/pipeline.py` | Orchestrates the six stages |
 | `src/fetch_lunar_data.py` | NASA Trek WMTS client, product catalogue, tile cache, local metric reprojection |
 | `src/fetch_quickmap.py` | LROC QuickMap south-polar tile client — NAC polar mosaic, LOLA topography, hillshade rendering |
+| `src/geotiff_io.py` | GeoTIFF output with lunar CRS; windowed GDAL reads of large PDS4 / ISIS products |
 | `src/isro_pds4.py` | Chandrayaan-2 PDS4 ingestion — label, memory-mapped strip, geometry, reprojection |
 | `src/build_isro_data.py` | Builds datasets from Chandrayaan-2 products (git-ignored output) |
 | `src/build_demo_data.py` | Builds datasets, computes georeferenced ground truth |

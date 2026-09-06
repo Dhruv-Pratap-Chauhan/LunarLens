@@ -617,6 +617,48 @@ and this client caches tiles locally rather than re-requesting them.
 
 ---
 
+## 10b. Reading large products with GDAL
+
+A full Chandrayaan-2 OHRC strip is **12000 x 101075 uint8 — 1.21 GB**, and TMC-2
+strips are comparable. Neither fits comfortably in memory on the prototype's
+8 GB target, and neither should need to.
+
+Two paths exist, deliberately:
+
+| Path | Module | Dependency | Use when |
+|---|---|---|---|
+| `np.memmap` on the raw `.img` | `src/isro_pds4.py` | none | Default. Works anywhere, no install. |
+| GDAL PDS4 driver on the `.xml` label | `src/geotiff_io.py` | rasterio | You also want the label's georeferencing, ISIS3 cubes, or GeoTIFF output |
+
+Pass GDAL the **label**, not the `.img`. The label carries the array shape,
+storage type and band layout; the driver follows it to the detached data file.
+
+```python
+from src.geotiff_io import probe, read_planetary
+
+probe("ch2_ohr_ncp_..._d_img_d18.xml")
+# {'driver': 'PDS4', 'width': 12000, 'height': 101075,
+#  'dtype': 'uint8', 'megapixels': 1212.9}
+
+patch = read_planetary("ch2_ohr_ncp_..._d_img_d18.xml",
+                       line0=25260, samp0=0, height=1200, width=1200)
+# reads ~1.4 MB, not 1.21 GB
+```
+
+rasterio ships GDAL inside its wheels, so there is no separate system
+dependency — no `brew install gdal`, no version matching. GDAL 3.12 is what
+`pip install rasterio` currently pulls, and it registers the PDS4, PDS, ISIS3
+and GTiff drivers this project uses.
+
+### Why this matters for the roadmap
+
+Tiled processing at native resolution (4096 px tiles, parallel registration)
+is not possible while ingestion loads whole images. Windowed reads are the
+precondition: they let a tile scheduler pull exactly the tile it needs from a
+1 GB strip without touching the rest.
+
+---
+
 ## 11. Licensing and attribution
 
 | Product | Provider | Status |
