@@ -16,6 +16,11 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Stray screenshots dropped in the repo root. deploy.sh already excludes these
+# from the VPS; keep them out of the clone too so it stays lean.
+Screenshot*.png
+Screen Shot*.png
+
 # Pipeline run outputs
 output/*.png
 output/*.jpg

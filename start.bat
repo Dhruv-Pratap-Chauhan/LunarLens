@@ -121,17 +121,20 @@ if errorlevel 1 (
 )
 
 REM -- Warm the caches -------------------------------------------------------
-REM Model weights and the demo datasets are fetched on first use. Doing it here
-REM rather than on the first click means nobody watches a 60-second pause during
-REM a demo. Needs outbound HTTPS; failure is not fatal, just slower later.
-if not exist "data\real\manifest.json" (
-    echo First run - downloading model weights and building demo datasets...
-    echo This needs internet and takes a few minutes. Once only.
-    venv\Scripts\python.exe -c "from src.pipeline import LunarRegistrationPipeline; LunarRegistrationPipeline(); from src.build_demo_data import build; build(force=False)"
-    if errorlevel 1 (
-        echo   Warm-up did not complete - check the network. The app still starts,
-        echo   but the first registration will be slow.
-    )
+REM Model weights are fetched from torch.hub on first use -- about 85 MB, and it
+REM is not gated on anything in the repo, so a fresh clone still pays for it.
+REM Doing it here rather than on the first click means nobody watches a
+REM 60-second pause during a demo.
+REM
+REM Run unconditionally. Gating this on data/real/manifest.json was wrong: that
+REM file is committed, so the check passed on every fresh clone and skipped the
+REM download it existed to perform. When the cache is already warm this costs a
+REM few seconds; build(force=False) is a no-op against the committed datasets.
+echo Warming model and dataset caches ^(first run downloads ~85 MB^)...
+venv\Scripts\python.exe -c "from src.pipeline import LunarRegistrationPipeline; LunarRegistrationPipeline(); from src.build_demo_data import build; build(force=False)"
+if errorlevel 1 (
+    echo   Warm-up did not complete - check the network. The app still starts,
+    echo   but the first registration will be slow.
 )
 
 venv\Scripts\python.exe -c "from src.config import DEVICE, MODEL_SIZE; print(f'Engine: {DEVICE}   Profile: {MODEL_SIZE}')"
