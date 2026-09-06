@@ -524,7 +524,33 @@ Using an ellipsoid here would silently shift every coordinate by tens of metres:
 Verified rather than assumed: exporting the Tycho pair and reading its corner
 coordinates back reproduces the manifest bounding box to **0.0 m** in both axes.
 
-### 5B.3 Reading large products
+### 5B.3 The common coordinate system
+
+The brief opens by defining registration as bringing images "into a common
+coordinate system", and that is two separate jobs. Aligning the pixels is one;
+saying where on the Moon the aligned stack sits is the other. A result that does
+only the first is a picture, not a product.
+
+Every mode now does both:
+
+| Mode | Common frame | Where its geotransform comes from |
+|---|---|---|
+| Quick demo | reference pixels | Trek manifest bounding box |
+| Multi-sensor fusion | **one** basemap frame, shared by all three sensors | Trek manifest bounding box |
+| Register any pair | reference pixels | QuickMap tile grid — exact projected origin and pixel size |
+
+The third has the best provenance and was, for a while, the only one without an
+export — the flow with exact projected coordinates could not emit them. A
+fetched tile patch's grid now takes precedence over a manifest bounding box
+wherever both exist, since a quoted bbox is rounded and a tile origin is not.
+
+**What this is not.** Each sensor is registered against the basemap
+*independently*. If two carry error *e* each, their error relative to one
+another can reach *2e*. Enforcing consistency across all sensors at once is
+bundle adjustment, and it is not implemented — see
+[ROADMAP.md](ROADMAP.md).
+
+### 5B.4 Reading large products
 
 GDAL's PDS4 driver reads a Chandrayaan-2 OHRC strip — 12000 x 101075 uint8,
 **1.21 GB** — directly from its `.xml` label, windowed. A 1200 x 1200 patch

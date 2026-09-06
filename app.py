@@ -447,7 +447,7 @@ def reference_grid(ref_meta, size_px):
 
 
 def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None,
-                  ref_meta=None, ref_size_px=None):
+                  ref_meta=None, ref_size_px=None, ref_grid=None):
     settings, ratio = effective_settings(gsd)
     if ratio is not None and settings["enable_hierarchical"] and not current_settings()["enable_hierarchical"]:
         st.caption(f"This pair declares a {ratio:.1f}x resolution gap, so scale bridging "
@@ -460,7 +460,9 @@ def run_and_store(key, src, ref, label, source_id=None, gt=None, gsd=None,
         st.session_state[f"{key}_results"] = {"results": res, "settings": settings,
                                               "label": label, "source_id": source_id,
                                               "gsd": gsd}
-        grid = reference_grid(ref_meta, ref_size_px) if ref_size_px else None
+        # An already-built grid wins: a fetched tile patch carries an exact
+        # projected transform, where a manifest only quotes a bounding box.
+        grid = ref_grid or (reference_grid(ref_meta, ref_size_px) if ref_size_px else None)
         if grid:
             st.session_state[f"{key}_reference_grid"] = grid
         else:
@@ -647,11 +649,16 @@ def _fetch_basemap_for(geometry_csv, line0, samp0, size, margin, zoom):
     cx, cy = [float(v) for v in lonlat_to_stereo(lon, lat)]
     patch = fetch_extent("nac_polar", cx, cy, foot * margin, zoom, verbose=False)
     img = to_u8(patch["array"])
+    # The tile grid gives this patch an exact projected geotransform -- far
+    # better provenance than a bounding box quoted in a manifest -- so carry it
+    # through and let the registered product inherit it.
+    from src.geotiff_io import polar_grid
     return img, {
         "lon": lon, "lat": lat, "footprint_m": foot,
         "res_m": patch["res_m"], "tiles": patch["tiles"],
         "valid": patch["valid"], "px": int(img.shape[0]),
         "gsd_source": foot / size,
+        "grid": polar_grid(patch),
     }
 
 
@@ -694,6 +701,7 @@ def _basemap_control(prod, loaded):
                                                loaded["samp0"], loaded["size"],
                                                float(margin), int(zoom))
                 st.session_state["lp_basemap"] = {"array": img, "info": info}
+                st.session_state["m3_fetched_grid"] = info.get("grid")
                 st.session_state.pop("m3_results", None)
             except Exception as e:  # noqa: BLE001
                 st.error(f"Could not fetch the basemap: `{type(e).__name__}: {e}`")
@@ -790,7 +798,8 @@ def local_product_control():
                     f"{prod['size_bytes'] / 1e9:.2f} GB product."
                 )
                 if st.button("Clear", key="lp_clear"):
-                    for k in ("lp_loaded", "lp_basemap", "m3_results"):
+                    for k in ("lp_loaded", "lp_basemap", "m3_results",
+                              "m3_fetched_grid"):
                         st.session_state.pop(k, None)
                     st.rerun()
 
@@ -1258,6 +1267,16 @@ elif "Multi-Sensor" in selected_mode:
                         label=f"{len(done)}/{len(out)} sensors co-registered onto the basemap",
                         state="complete" if len(done) == len(out) else "error", expanded=False)
                     st.session_state["m2_results"] = {"ref_img": ref_img, "res": out, "settings": settings}
+                    # Every sensor is warped into the *same* basemap frame, so
+                    # they all inherit one geotransform. That shared frame is
+                    # what "a common coordinate system" means operationally --
+                    # without it the fused product is aligned but unplaceable.
+                    grid = reference_grid(m2d["basemap"], m2d["basemap"]["size_px"])
+                    for k in out:
+                        if grid:
+                            st.session_state[f"m2_{k}_reference_grid"] = grid
+                        else:
+                            st.session_state.pop(f"m2_{k}_reference_grid", None)
                 else:
                     st.session_state.pop("m2_results", None)
 
@@ -1448,7 +1467,9 @@ else:
         p1.image(src_img, caption=f"Source — {active_label}", width="stretch")
         p2.image(ref_img, caption="Reference", width="stretch")
         if st.button("Register this pair", type="primary", key="run_m3"):
-            run_and_store("m3", src_img, ref_img, active_label, source_id=source_id, gt=source_gt)
+            run_and_store("m3", src_img, ref_img, active_label, source_id=source_id,
+                          gt=source_gt,
+                          ref_grid=st.session_state.get("m3_fetched_grid"))
         show_stored("m3", source_id=source_id)
     else:
         st.markdown("<p class='ll-note'>Drop two images above, or open the bundled-pairs panel.</p>", unsafe_allow_html=True)
