@@ -651,7 +651,46 @@ because the windows are laid out on a regular grid over the whole overlap.
 With all three active, the dense pass produces **no false positives** across the
 bundled datasets while retaining 8/8 on the polar pairs.
 
-### 10.8 Two bugs this exercise exposed
+### 10.8 Confirmed from the raw product, independently
+
+Everything above was measured from the **browse** image — the 10x-decimated
+preview ISRO ships beside the data. The pipeline now reads the Level-2 product
+itself, which allows the whole result to be re-derived through a path sharing no
+code with the first.
+
+| | First measurement | Confirmation |
+|---|---|---|
+| Source | browse PNG, 1200 px @ 2.64 m/px | raw `.img`, 4096 px @ 0.257 m/px |
+| Read via | `np.memmap` on the decimated preview | GDAL PDS4 driver, windowed, 20 ms |
+| Reference | NAC mosaic + LOLA hillshade @ 3.55 m/px | NAC mosaic @ 1.776 m/px |
+| Method | FFT correlation search over sun angles | full pipeline, dense fallback |
+| **Result** | **1336 m** | **1334 m** |
+
+Pushing the source window's centre through the recovered transform and into
+projected metres:
+
+```
+product's own geometry says   85.0698 S  25.8585 E
+registration says             85.1127 S  25.9710 E
+correction                    1334 m   (east -306, north -1298)
+```
+
+Two independent paths agreeing to **2 m** on a 1.3 km correction. That is the
+strongest evidence in this document, and it is worth more than either
+measurement alone: the first could have been an artefact of the browse
+decimation or of the correlation search, and the second could have been an
+artefact of the dense estimator. Both being wrong by the same 2 m is not
+plausible.
+
+**A null result that measured nothing.** The obvious check — read the exported
+GeoTIFF's centre coordinate and compare it with the nominal position — reports
+0 m and looks like a clean pass. It is vacuous. The file is georeferenced to the
+basemap patch, so its centre *is* the patch centre by construction and can only
+ever be 0. The correction lives in where the warped source content sits inside
+that frame, which is what the figure above measures. A check that cannot fail is
+not a check.
+
+### 10.9 Two bugs this exercise exposed
 
 Both silent, both found only by measuring against something independent:
 

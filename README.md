@@ -27,6 +27,53 @@ geometrically, and refuses to answer when it cannot verify it.
 
 ---
 
+## What the problem statement asks for
+
+SIH 2026 **PS 26166** (ISRO, Space Technology) — *"Multi-modal, Sun angle and
+scale invariant image correspondence using Chandrayaan-2 optical images (OHRC,
+TMC and IIRS)."*
+
+> **Expected solution:** Generic software solution for finding correspondence
+> between Chandrayaan-2 acquired optical images and Lunar reference images with
+> a sub-pixel accuracy of source image maintaining uniform distribution across
+> the images. Software and registered product with corresponding match points.
+> Evaluation metric (eg. RMSE, inlier match count, inlier ratio, etc.)
+
+| Required | Delivered |
+|---|---|
+| Chandrayaan-2 → **lunar reference** images | OHRC registered onto the LROC NAC Polar Average **Controlled** Mosaic — the reference the statement itself names |
+| **Sub-pixel** accuracy | 0.42–0.54 px against ground truth on controlled pairs |
+| **Uniform distribution** across the image | `distribution_coverage` reported on every run, and enforced as an acceptance gate in the dense path |
+| Registered **product** with match points | GeoTIFF carrying the lunar CRS, plus tie-points and full report as JSON |
+| Evaluation metric: **RMSE, inlier match count, inlier ratio** | All three, on every run, beside a threshold-independent ground-truth error |
+
+Its three named challenges, and where each is answered:
+
+| Challenge | Answer |
+|---|---|
+| **Illumination variation** — sun azimuth and elevation | CLAHE, and [dense area correlation](docs/ARCHITECTURE.md) where illumination defeats keypoints entirely |
+| **Viewpoint variation** — shift, scale, rotation, perspective | Homography with degeneracy rejection; global 360° rotation search in the dense path |
+| **Scale variation** — different altitudes and resolutions | Scale-bridging pyramid; sub-pixel to a 12× gap |
+
+### Why a basemap, and not sensor-to-sensor
+
+OHRC, TMC-2 and IIRS do not photograph the same ground at the same moment, so
+they cannot be matched against each other directly. They do not need to be. Each
+is registered independently onto one fixed **controlled basemap**, and once every
+image knows its true position on that map, they share a coordinate system without
+ever having been acquired together.
+
+This works because the Moon does not change: a controlled mosaic built years ago
+is still a valid reference today. It is also what the statement asks for in as
+many words — *Chandrayaan-2 images against **lunar reference images***.
+
+**Caveat, stated plainly:** each sensor is registered against the basemap
+independently, so if two carry error *e* each, their error relative to one
+another can reach *2e*. Solving all sensors simultaneously is bundle adjustment,
+which is on the [roadmap](docs/ROADMAP.md) and not implemented.
+
+---
+
 ## Results
 
 Measured on real spacecraft imagery from LRO, Kaguya and Clementine, against
