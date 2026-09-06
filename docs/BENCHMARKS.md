@@ -648,6 +648,33 @@ healthy; only the spatial distribution of the tie-points revealed a partial lock
 onto the wrong ground. Correct dense fits in §10.3 score 0.81-1.00 coverage,
 because the windows are laid out on a regular grid over the whole overlap.
 
+**A second, larger instance of the same failure — and how it was confirmed.**
+Fetching the basemap with too generous a footprint margin gives the matcher more
+candidate ground, and the Moon is repetitive enough that something else can win.
+Same product, same window, only the margin varied:
+
+| Margin | Basemap | Tie-points | Where it says the source centre is | |
+|---|---|---|---|---|
+| 3.0 | 3.2 km | 194 | — | accepted, RMSE 0.324 px |
+| 4.0 | 4.2 km | 196 | 85.1126 S, 25.9707 E | accepted, RMSE 0.277 px |
+| 5.0 | 5.3 km | 77 | 85.2324 S, 25.8813 E | **rejected, coverage 38%** |
+
+The two answers are **3644 m apart**. Fitting a homography to the 77 points
+directly — bypassing the gate to see where they actually pointed — confirms they
+were not merely sparse but *wrong*: a self-consistent fit to a different patch of
+ground 3.6 km away.
+
+This distinction was worth measuring rather than assuming. Sparse-but-correct and
+confidently-wrong both present as "fewer tie-points, clustered", and only
+comparing the recovered position against a known-good run separates them. The
+mechanism claimed here — wider search admits a wrong lock — was originally
+asserted without evidence; this is the evidence.
+
+Note what did *not* catch it: 77 inliers is a healthy count, they agreed with
+each other, and they fitted cleanly. Coverage was the only signal. A correct fit
+spreads tie-points across the whole overlap because the ground matches
+everywhere; a wrong lock can only match where something happens to resemble.
+
 With all three active, the dense pass produces **no false positives** across the
 bundled datasets while retaining 8/8 on the polar pairs.
 

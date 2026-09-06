@@ -685,14 +685,53 @@ def _basemap_control(prod, loaded):
     # register cleanly; 5x is rejected, because a reference that far oversized
     # gives the matcher room to lock onto the wrong ground and the acceptance
     # gates catch it. Wider is not safer.
+    #
+    # The key is versioned. Streamlit keeps whatever a key already holds in
+    # session state, so changing `value=` here does not reach anyone whose
+    # session predates the change -- they silently keep the old default. That is
+    # how operators ended up on 2.0 after it had been measured as failing.
     margin = b1.select_slider(
-        "Footprint margin", options=[2.0, 3.0, 4.0, 5.0], value=3.0, key="lp_margin",
+        "Footprint margin", options=[2.0, 3.0, 4.0, 5.0], value=3.0, key="lp_margin_v2",
         help="Multiple of the source footprint to fetch. Predicted-orbit "
              "georeferencing can be off by over a kilometre and the source must land "
              "inside the reference — but too wide also fails, by giving the matcher "
              "room to lock onto the wrong ground.")
     zoom = b2.selectbox("Basemap detail", [11, 12, 13], index=1, key="lp_zoom",
                         format_func=lambda z: f"z={z} ({(2*931070)/(2**z*256):.2f} m/px)")
+
+    # Say what the chosen margin actually buys, rather than leaving it abstract.
+    # The source sits fully inside the reference only while the georeferencing
+    # error stays under footprint x (margin - 1) / 2.
+    try:
+        from src.isro_pds4 import Geometry
+        from src.fetch_quickmap import lonlat_to_stereo
+        _g = Geometry(prod["geometry"])
+        _a = _g.lonlat_at(loaded["samp0"], loaded["line0"])
+        _b = _g.lonlat_at(loaded["samp0"] + loaded["size"], loaded["line0"] + loaded["size"])
+        _ax, _ay = lonlat_to_stereo(*_a); _bx, _by = lonlat_to_stereo(*_b)
+        _foot = float(max(abs(_bx - _ax), abs(_by - _ay)))
+        # Full containment needs error < footprint x (margin - 1) / 2, but the
+        # matcher does not need the whole source inside -- enough overlap will
+        # do. The fraction that lands inside is (margin + 1) / 2 - error /
+        # footprint, which matches what was measured on this strip: 23% overlap
+        # was rejected, 73% registered with 194 inliers. Warn on the overlap,
+        # not on containment, or the advisory fires on settings that work.
+        BIAS_M = 1340.0                       # measured on this strip, docs/BENCHMARKS.md
+        _tol = _foot * (float(margin) - 1.0) / 2.0
+        _overlap = max(0.0, min(1.0, (float(margin) + 1.0) / 2.0 - BIAS_M / _foot))
+        _msg = (f"Fetches {_foot * float(margin) / 1000:.2f} km of basemap around a "
+                f"{_foot / 1000:.2f} km source — holds the source fully inside for up "
+                f"to **{_tol:.0f} m** of position error.")
+        if _overlap < 0.5:
+            st.warning(
+                _msg + f" This strip's error is **{BIAS_M:.0f} m**, which would leave "
+                f"only **{_overlap * 100:.0f}%** of the source overlapping the basemap. "
+                f"Measured: 23% is rejected, 73% registers. Raise the margin.")
+        else:
+            st.caption(_msg + f" At this strip's {BIAS_M:.0f} m error that leaves "
+                              f"{_overlap * 100:.0f}% of the source overlapping.")
+    except Exception:  # noqa: BLE001 — an advisory must never block the fetch
+        pass
 
     if st.button("Fetch LROC NAC controlled basemap", key="lp_fetch"):
         with st.spinner("Fetching tiles from LROC QuickMap…"):
