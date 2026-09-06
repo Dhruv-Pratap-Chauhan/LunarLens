@@ -754,9 +754,16 @@ def local_product_control():
                                format_func=lambda i: names[i], key="lp_sel")
             prod = products[idx]
             info = probe(prod["label"])
+            bands = f" · {info['count']} bands" if info["count"] > 1 else ""
             st.caption(f"{info['driver']} · {info['width']} x {info['height']} "
-                       f"{info['dtype']} · {info['megapixels']:.0f} megapixels · "
+                       f"{info['dtype']}{bands} · {info['megapixels']:.0f} megapixels · "
                        f"read windowed, the file is never loaded whole")
+
+            band = 1
+            if info["count"] > 1:
+                st.caption(f"This product is a spectral cube with {info['count']} bands. "
+                           f"Registration matches on one band at a time — pick the one to use.")
+                band = st.number_input("Band", 1, int(info["count"]), 1, step=1, key="lp_band")
 
             c1, c2, c3 = st.columns(3)
             line = c1.number_input("Centre line", 0, int(info["height"]) - 1,
@@ -779,7 +786,7 @@ def local_product_control():
             if st.button("Read window as source", key="lp_read"):
                 t0 = time.time()
                 arr = read_planetary(prod["label"], line0=line0, samp0=samp0,
-                                     height=int(size), width=int(size))
+                                     height=int(size), width=int(size), band=int(band))
                 st.session_state["lp_loaded"] = {
                     "array": arr, "name": prod["name"],
                     "line0": line0, "samp0": samp0, "size": int(size),

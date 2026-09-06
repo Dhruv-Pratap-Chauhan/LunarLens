@@ -280,8 +280,13 @@ def discover_products(search_dirs, max_depth: int = 6) -> list[dict]:
                 if not fn.lower().endswith(".xml"):
                     continue
                 label = _os.path.join(dirpath, fn)
-                data = label[:-4] + ".img"
-                if not _os.path.exists(data):
+                # PDS4 detaches the data file from its label, and the extension
+                # varies by instrument: OHRC and TMC-2 ship .img, IIRS ships a
+                # spectral cube as .qub. Accept any of them, else an IIRS bundle
+                # is silently invisible.
+                data = next((label[:-4] + ext for ext in (".img", ".qub", ".cub", ".dat")
+                             if _os.path.exists(label[:-4] + ext)), None)
+                if data is None:
                     continue
                 try:
                     size = _os.path.getsize(data)
