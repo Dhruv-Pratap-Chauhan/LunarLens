@@ -12,8 +12,35 @@ import os
 # "cuda" → NVIDIA GPU (RTX 5050 for final)
 # "cpu"  → Fallback
 
+def _cuda_actually_works() -> bool:
+    """
+    Whether CUDA can run a kernel, not merely whether it is present.
+
+    `torch.cuda.is_available()` answers "is there a driver and a device", which
+    is not the same question. Install a wheel built for the wrong architecture --
+    cu126 on an RTX 50-series card, say, where Blackwell needs sm_120 -- and it
+    reports True, then every kernel launch dies with "no kernel image is
+    available for execution on the device". That failure surfaces deep in the
+    matcher rather than at startup, which is the worst place for it.
+
+    So launch one real kernel and synchronise. Costs a few milliseconds once.
+    """
+    if not torch.cuda.is_available():
+        return False
+    try:
+        probe = torch.randn(64, 64, device="cuda")
+        float((probe @ probe).sum().item())      # forces a launch and a sync
+        return True
+    except Exception as exc:  # noqa: BLE001 — any failure means "use something else"
+        print(f"  ⚠ CUDA reports a device but cannot run kernels ({type(exc).__name__}). "
+              f"Falling back to CPU.")
+        print(f"    Usually a PyTorch build that does not match the card — an "
+              f"RTX 50-series (Blackwell) needs the cu128 wheel or newer.")
+        return False
+
+
 def get_device():
-    if torch.cuda.is_available():
+    if _cuda_actually_works():
         return torch.device("cuda")
     elif torch.backends.mps.is_available():
         return torch.device("mps")

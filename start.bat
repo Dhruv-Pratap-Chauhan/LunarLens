@@ -69,10 +69,27 @@ if errorlevel 1 (
     where nvidia-smi >nul 2>&1
     if errorlevel 1 goto :torch_cpu
 
-    echo NVIDIA GPU detected - installing the CUDA build of PyTorch...
-    venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
-    if not errorlevel 1 goto :torch_done
-    echo CUDA build failed, falling back to the CPU build...
+    REM cu128, not cu126. An RTX 50-series card is Blackwell (sm_120), which
+    REM cu126 does not build kernels for -- it installs cleanly, reports
+    REM torch.cuda.is_available() as True, then dies on the first real kernel
+    REM launch. cu128 covers Blackwell and every older card, so it is the safer
+    REM default regardless of what is fitted.
+    echo NVIDIA GPU detected - installing the CUDA build of PyTorch ^(cu128^)...
+    venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+    if errorlevel 1 goto :torch_cpu_msg
+
+    REM Installing is not the same as working. Launch one real kernel and check.
+    venv\Scripts\python.exe -c "import torch; x=torch.randn(64,64,device='cuda'); float((x@x).sum().item())" >nul 2>&1
+    if not errorlevel 1 (
+        echo   CUDA verified - a test kernel ran on the GPU.
+        goto :torch_done
+    )
+    echo   CUDA installed but kernels do not run on this card. Reinstalling for CPU...
+    venv\Scripts\python.exe -m pip uninstall -y torch torchvision >nul 2>&1
+    goto :torch_cpu
+
+    :torch_cpu_msg
+    echo CUDA build failed to install, falling back to the CPU build...
 
     :torch_cpu
     venv\Scripts\python.exe -m pip install torch torchvision
