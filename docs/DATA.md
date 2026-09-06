@@ -668,8 +668,28 @@ The control simply does not appear where no products exist — which is the case
 on the public VPS, since PRADAN terms forbid redistributing the data and
 `deploy.sh` actively purges it.
 
-Measured on an M1: scan 0.28 s, then a 4096 x 4096 window out of the 1.21 GB
-strip in **25 ms**.
+Once a window is read, the basemap is **fetched, not uploaded**. The product's
+own geometry table says where the window sits, so the dashboard queries LROC
+QuickMap for the controlled mosaic covering it. Nothing is typed and nothing is
+uploaded — the whole pair comes from a product on disk plus a tile service.
+
+The **footprint margin** control exists because the product's stated position is
+not its real one. Measured on the bundled OHRC strip (1.05 km window, ~1.34 km
+georeferencing bias):
+
+| Margin | Basemap | Result |
+|---|---|---|
+| 2x | 1185 px | rejected — source falls partly outside the reference |
+| **3x** | 1778 px | 194 inliers, 0.324 px |
+| 4x | 2370 px | 196 inliers, 0.277 px |
+| 5x | 2963 px | rejected — acceptance gates catch a wrong lock |
+
+Wider is not safer. Too tight and the source is not inside the reference; too
+wide and the matcher has room to lock onto the wrong ground, which the
+coverage and inlier-ratio gates then reject. 3x is the default.
+
+Measured on an M1: scan 0.28 s, a 4096 x 4096 window out of the 1.21 GB strip in
+**20 ms**, basemap fetch 56 tiles, end-to-end registration 17.7 s.
 
 ### Why this matters for the roadmap
 

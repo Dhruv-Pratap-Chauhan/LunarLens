@@ -230,6 +230,27 @@ def polar_grid(patch: dict) -> dict:
     }
 
 
+def _sibling_geometry(label_path: str) -> str | None:
+    """
+    The geometry table belonging to a PRADAN product, if it is on disk.
+
+    A bundle lays out as <root>/data/calibrated/<date>/x.xml alongside
+    <root>/geometry/calibrated/<date>/x.csv, so walk up to the bundle root and
+    look under geometry/. Returns None when the bundle shipped without one.
+    """
+    import glob as _glob
+    import os as _os
+
+    root = label_path
+    for _ in range(4):                      # data/calibrated/<date>/file.xml
+        root = _os.path.dirname(root)
+        hits = _glob.glob(_os.path.join(root, "geometry", "**", "*.csv"),
+                          recursive=True)
+        if hits:
+            return hits[0]
+    return None
+
+
 def discover_products(search_dirs, max_depth: int = 6) -> list[dict]:
     """
     Find PDS4 products under the given roots.
@@ -267,5 +288,6 @@ def discover_products(search_dirs, max_depth: int = 6) -> list[dict]:
                 except OSError:
                     continue
                 found.append({"label": label, "data": data,
-                              "name": fn[:-4], "size_bytes": size})
+                              "name": fn[:-4], "size_bytes": size,
+                              "geometry": _sibling_geometry(label)})
     return sorted(found, key=lambda p: p["name"])

@@ -190,6 +190,32 @@ class Geometry:
              (self.pixel >= samp0) & (self.pixel < samp0 + width))
         return (self.pixel[m] - samp0, self.scan[m] - line0, self.lon[m], self.lat[m])
 
+    def lonlat_at(self, sample: float, line: float) -> tuple[float, float]:
+        """
+        Ground coordinates of one pixel, by inverse-distance weighting the
+        nearest control points.
+
+        The control grid is sampled every ~100 pixels in both axes, so the four
+        surrounding points bracket any query closely. That is ample for the job
+        this serves -- centring a basemap fetch -- where the product's own
+        georeferencing is uncertain by a far larger margin anyway. Fitting a
+        surface would imply a precision the inputs do not have.
+        """
+        d2 = (self.pixel - sample) ** 2 + (self.scan - line) ** 2
+        k = min(4, len(d2))
+        idx = np.argpartition(d2, k - 1)[:k]
+        if d2[idx].min() < 1e-9:          # sitting exactly on a control point
+            j = idx[int(np.argmin(d2[idx]))]
+            return float(self.lon[j]), float(self.lat[j])
+        w = 1.0 / d2[idx]
+        w /= w.sum()
+        return float((self.lon[idx] * w).sum()), float((self.lat[idx] * w).sum())
+
+    def window_centre_lonlat(self, line0: int, samp0: int,
+                             height: int, width: int) -> tuple[float, float]:
+        """Ground coordinates of a pixel window's centre."""
+        return self.lonlat_at(samp0 + width / 2.0, line0 + height / 2.0)
+
 
 def ground_truth_homography(geom: Geometry, window: tuple, patch_scale: float,
                             ref_bbox: dict, ref_size: tuple,

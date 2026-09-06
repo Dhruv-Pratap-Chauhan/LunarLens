@@ -617,6 +617,102 @@ def _local_products():
         return []
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def _fetch_basemap_for(geometry_csv, line0, samp0, size, margin, zoom):
+    """
+    Fetch the controlled basemap covering a product window.
+
+    The product's geometry table says where the window sits, so the basemap can
+    be fetched rather than uploaded. `margin` widens the footprint: a product
+    georeferenced from predicted orbit can be off by a kilometre or more, and
+    the source has to land *inside* the reference for any matcher to find it.
+
+    Returns (image_uint8, info_dict).
+    """
+    import numpy as _np
+
+    from src.fetch_quickmap import (fetch_extent, lonlat_to_stereo,
+                                    stereo_to_lonlat, to_u8)
+    from src.isro_pds4 import Geometry
+
+    geom = Geometry(geometry_csv)
+    lon, lat = geom.window_centre_lonlat(line0, samp0, size, size)
+    # Footprint from two opposite corners, in projected metres.
+    lo0, la0 = geom.lonlat_at(samp0, line0)
+    lo1, la1 = geom.lonlat_at(samp0 + size, line0 + size)
+    x0, y0 = lonlat_to_stereo(lo0, la0)
+    x1, y1 = lonlat_to_stereo(lo1, la1)
+    foot = float(max(abs(x1 - x0), abs(y1 - y0)))
+
+    cx, cy = [float(v) for v in lonlat_to_stereo(lon, lat)]
+    patch = fetch_extent("nac_polar", cx, cy, foot * margin, zoom, verbose=False)
+    img = to_u8(patch["array"])
+    return img, {
+        "lon": lon, "lat": lat, "footprint_m": foot,
+        "res_m": patch["res_m"], "tiles": patch["tiles"],
+        "valid": patch["valid"], "px": int(img.shape[0]),
+        "gsd_source": foot / size,
+    }
+
+
+def _basemap_control(prod, loaded):
+    """
+    Fetch the controlled basemap covering the loaded window, instead of asking
+    for an upload.
+
+    The product carries its own geometry table, so its ground position is known
+    without anyone typing coordinates. What is *not* known is how wrong that
+    position is: a product georeferenced from predicted orbit can sit a
+    kilometre or more from where it says. The margin control exists for that —
+    widen the fetch until the source is comfortably inside the reference.
+    """
+    if not prod.get("geometry"):
+        st.caption("This bundle shipped no geometry table, so the basemap cannot "
+                   "be located automatically — upload a reference above instead.")
+        return None
+
+    st.markdown("**Reference basemap**")
+    b1, b2 = st.columns(2)
+    # Measured on the bundled OHRC strip (1.05 km window, ~1.34 km georeferencing
+    # bias): 2x is too tight and the source falls partly outside; 3x and 4x both
+    # register cleanly; 5x is rejected, because a reference that far oversized
+    # gives the matcher room to lock onto the wrong ground and the acceptance
+    # gates catch it. Wider is not safer.
+    margin = b1.select_slider(
+        "Footprint margin", options=[2.0, 3.0, 4.0, 5.0], value=3.0, key="lp_margin",
+        help="Multiple of the source footprint to fetch. Predicted-orbit "
+             "georeferencing can be off by over a kilometre and the source must land "
+             "inside the reference — but too wide also fails, by giving the matcher "
+             "room to lock onto the wrong ground.")
+    zoom = b2.selectbox("Basemap detail", [11, 12, 13], index=1, key="lp_zoom",
+                        format_func=lambda z: f"z={z} ({(2*931070)/(2**z*256):.2f} m/px)")
+
+    if st.button("Fetch LROC NAC controlled basemap", key="lp_fetch"):
+        with st.spinner("Fetching tiles from LROC QuickMap…"):
+            try:
+                img, info = _fetch_basemap_for(prod["geometry"], loaded["line0"],
+                                               loaded["samp0"], loaded["size"],
+                                               float(margin), int(zoom))
+                st.session_state["lp_basemap"] = {"array": img, "info": info}
+                st.session_state.pop("m3_results", None)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Could not fetch the basemap: `{type(e).__name__}: {e}`")
+
+    bm = st.session_state.get("lp_basemap")
+    if bm:
+        i = bm["info"]
+        st.success(
+            f"LROC NAC 1 m Polar Average **Controlled** Mosaic — {i['px']}x{i['px']} "
+            f"at {i['res_m']:.3f} m/px, tiles {i['tiles']}, "
+            f"{i['valid'] * 100:.0f}% valid. "
+            f"Window centre {abs(i['lat']):.3f}°S {i['lon']:.3f}°E, "
+            f"source {i['footprint_m'] / 1000:.2f} km at {i['gsd_source']:.3f} m/px "
+            f"→ scale ratio {i['res_m'] / i['gsd_source']:.2f}x."
+        )
+        return bm["array"]
+    return None
+
+
 def local_product_control():
     """
     Read a window out of a large PDS4 product already on this machine.
@@ -630,11 +726,12 @@ def local_product_control():
     host would be an arbitrary-file-read hole, and filtering extensions does not
     fix that.
 
-    Returns (image, label, source_id) or (None, None, None).
+    Returns (source, label, source_id, reference) -- reference is None until the
+    basemap is fetched. Any element may be None.
     """
     products = _local_products()
     if not products:
-        return None, None, None
+        return None, None, None, None
 
     with st.expander(f"Read from a local PDS4 product "
                      f"({len(products)} found on this machine)", expanded=False):
@@ -642,7 +739,7 @@ def local_product_control():
             from src.geotiff_io import HAVE_RASTERIO, probe, read_planetary, status
             if not HAVE_RASTERIO:
                 st.caption(status())
-                return None, None, None
+                return None, None, None, None
 
             names = [f"{p['name']}  ({p['size_bytes'] / 1e9:.2f} GB)" for p in products]
             idx = st.selectbox("Product", range(len(products)),
@@ -693,16 +790,19 @@ def local_product_control():
                     f"{prod['size_bytes'] / 1e9:.2f} GB product."
                 )
                 if st.button("Clear", key="lp_clear"):
-                    st.session_state.pop("lp_loaded", None)
-                    st.session_state.pop("m3_results", None)
+                    for k in ("lp_loaded", "lp_basemap", "m3_results"):
+                        st.session_state.pop(k, None)
                     st.rerun()
+
+                ref_arr = _basemap_control(prod, loaded)
                 return (loaded["array"],
                         f"{loaded['name']} [{loaded['line0']}:{loaded['size']}]",
                         ("local", loaded["name"], loaded["line0"], loaded["samp0"],
-                         loaded["size"]))
+                         loaded["size"]),
+                        ref_arr)
         except Exception as e:  # noqa: BLE001 — never break Mode 3 over an optional path
             st.error(f"Could not read that product: `{type(e).__name__}: {e}`")
-    return None, None, None
+    return None, None, None, None
 
 
 def _geotiff_download(key, results):
@@ -1279,21 +1379,27 @@ else:
     # A local PDS4 product can stand in for the source upload. Pairing it with an
     # uploaded reference is the realistic operational shape: the 1.2 GB product
     # stays on disk, the basemap is small enough to hand over.
-    lp_img, lp_label, lp_id = local_product_control()
+    lp_img, lp_label, lp_id, lp_ref = local_product_control()
 
-    if lp_img is not None and u_ref is not None:
+    # A fetched basemap takes precedence over an uploaded one: if the operator
+    # fetched it, that is the reference they meant.
+    lp_ref_src = ("fetched basemap", lp_ref) if lp_ref is not None else \
+                 ((u_ref.name, np.array(Image.open(u_ref))) if (lp_img is not None and u_ref) else None)
+
+    if lp_img is not None and lp_ref_src is not None:
         try:
             src_img, w_src = prep_upload(lp_img, label="Source")
-            ref_img, w_ref = prep_upload(np.array(Image.open(u_ref)), label="Reference")
+            ref_img, w_ref = prep_upload(lp_ref_src[1], label="Reference")
             for w in w_src + w_ref:
                 st.warning(w)
-            active_label = f"{lp_label} → {u_ref.name}"
-            source_id = lp_id + (u_ref.name, u_ref.size)
+            active_label = f"{lp_label} → {lp_ref_src[0]}"
+            source_id = lp_id + (lp_ref_src[0],
+                                 int(np.asarray(lp_ref_src[1]).size))
         except Exception as e:  # noqa: BLE001
             st.error(f"Could not prepare that pair: `{type(e).__name__}: {e}`")
     elif lp_img is not None:
-        st.info("Product window loaded. Now upload a **fixed reference image** "
-                "above to register it against.")
+        st.info("Product window loaded. Fetch the basemap above, or upload a "
+                "**fixed reference image**, to register it against.")
 
     if src_img is None and u_src and u_ref:
         try:
