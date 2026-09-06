@@ -228,3 +228,44 @@ def polar_grid(patch: dict) -> dict:
         "crs": CRS_POLAR_SOUTH,
         "crs_label": "IAU Moon south polar stereographic",
     }
+
+
+def discover_products(search_dirs, max_depth: int = 6) -> list[dict]:
+    """
+    Find PDS4 products under the given roots.
+
+    A PDS4 product is a label plus a detached data file, so a bare .xml is only
+    a product if its .img sits beside it — that check also keeps arbitrary XML
+    on the machine out of the results. Walk order is bounded by `max_depth` so
+    pointing this at a large tree stays cheap.
+
+    Returns dicts with `label`, `data`, `name` and `size_bytes`, cheapest-first
+    on the caller's side; nothing is opened here.
+    """
+    import os as _os
+
+    found = []
+    for root in search_dirs:
+        root = _os.path.abspath(_os.path.expanduser(root))
+        if not _os.path.isdir(root):
+            continue
+        base_depth = root.rstrip(_os.sep).count(_os.sep)
+        for dirpath, dirnames, filenames in _os.walk(root):
+            if dirpath.count(_os.sep) - base_depth >= max_depth:
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                if not fn.lower().endswith(".xml"):
+                    continue
+                label = _os.path.join(dirpath, fn)
+                data = label[:-4] + ".img"
+                if not _os.path.exists(data):
+                    continue
+                try:
+                    size = _os.path.getsize(data)
+                except OSError:
+                    continue
+                found.append({"label": label, "data": data,
+                              "name": fn[:-4], "size_bytes": size})
+    return sorted(found, key=lambda p: p["name"])

@@ -650,6 +650,27 @@ dependency — no `brew install gdal`, no version matching. GDAL 3.12 is what
 `pip install rasterio` currently pulls, and it registers the PDS4, PDS, ISIS3
 and GTiff drivers this project uses.
 
+### Reading a product from the dashboard
+
+**Register Any Pair** offers *Read from a local PDS4 product* when one is found
+on the machine. Pick the product, pick a centre line/sample and a window size,
+and the window becomes the moving source — pair it with an uploaded basemap and
+register as normal.
+
+Products are **discovered, not typed**. `PRODUCT_SEARCH_DIRS` in
+`src/config.py` lists the roots that are scanned (`data/real/isro/` and
+`~/Downloads` by default), bounded to `PRODUCT_SCAN_MAX_DEPTH`. A free-text
+server path field would be an arbitrary-file-read hole on a public host, and
+filtering extensions does not fix that; a `.xml` only counts as a product if its
+`.img` sits beside it, which also keeps unrelated XML out of the list.
+
+The control simply does not appear where no products exist — which is the case
+on the public VPS, since PRADAN terms forbid redistributing the data and
+`deploy.sh` actively purges it.
+
+Measured on an M1: scan 0.28 s, then a 4096 x 4096 window out of the 1.21 GB
+strip in **25 ms**.
+
 ### Why this matters for the roadmap
 
 Tiled processing at native resolution (4096 px tiles, parallel registration)

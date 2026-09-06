@@ -80,6 +80,21 @@ SAMPLE_DIR   = os.path.join(DATA_DIR, "sample")
 REAL_DIR     = os.path.join(DATA_DIR, "real")
 OUTPUT_DIR   = os.path.join(PROJECT_ROOT, "output")
 
+# ── LOCAL PLANETARY PRODUCTS ──────────────────────────────────────────────────
+# Directories scanned for PDS4 / ISIS products the operator already holds on
+# this machine. A full Chandrayaan-2 OHRC strip is ~1.2 GB, so it is read from
+# disk in windows rather than uploaded through a browser -- see
+# src/geotiff_io.read_planetary and docs/DATA.md.
+#
+# This is a scan list, not a path the user types. The dashboard offers what it
+# finds here and nothing else: a free-text path field on a public host would be
+# an arbitrary-file-read hole, and no amount of extension filtering fixes that.
+PRODUCT_SEARCH_DIRS = [
+    os.path.join(DATA_DIR, "real", "isro"),
+    os.path.expanduser("~/Downloads"),
+]
+PRODUCT_SCAN_MAX_DEPTH = 6      # keep a stray scan of a deep tree cheap
+
 # Create dirs if needed
 os.makedirs(SAMPLE_DIR, exist_ok=True)
 os.makedirs(REAL_DIR, exist_ok=True)

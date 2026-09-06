@@ -17,6 +17,7 @@ import io
 import json
 import os
 import sys
+import time
 
 import cv2
 import numpy as np
@@ -605,6 +606,105 @@ def rmse_tier(rmse):
 # ═══════════════════════════════════════════════════════════════════════════
 # RESULTS RENDERER (shared by all modes)
 # ═══════════════════════════════════════════════════════════════════════════
+@st.cache_data(show_spinner=False, ttl=120)
+def _local_products():
+    """PDS4 products found on this machine, cached so the scan is not repeated."""
+    try:
+        from src.config import PRODUCT_SCAN_MAX_DEPTH, PRODUCT_SEARCH_DIRS
+        from src.geotiff_io import discover_products
+        return discover_products(PRODUCT_SEARCH_DIRS, PRODUCT_SCAN_MAX_DEPTH)
+    except Exception:  # noqa: BLE001 — an optional convenience must never block the app
+        return []
+
+
+def local_product_control():
+    """
+    Read a window out of a large PDS4 product already on this machine.
+
+    A full Chandrayaan-2 OHRC strip is 12000 x 101075 (1.21 GB). Pushing that
+    through a browser would defeat the point of windowed reads, so this reads it
+    from disk instead: the label gives the array layout, and only the requested
+    window is faulted in.
+
+    Products are *discovered*, never typed. A free-text path field on a public
+    host would be an arbitrary-file-read hole, and filtering extensions does not
+    fix that.
+
+    Returns (image, label, source_id) or (None, None, None).
+    """
+    products = _local_products()
+    if not products:
+        return None, None, None
+
+    with st.expander(f"Read from a local PDS4 product "
+                     f"({len(products)} found on this machine)", expanded=False):
+        try:
+            from src.geotiff_io import HAVE_RASTERIO, probe, read_planetary, status
+            if not HAVE_RASTERIO:
+                st.caption(status())
+                return None, None, None
+
+            names = [f"{p['name']}  ({p['size_bytes'] / 1e9:.2f} GB)" for p in products]
+            idx = st.selectbox("Product", range(len(products)),
+                               format_func=lambda i: names[i], key="lp_sel")
+            prod = products[idx]
+            info = probe(prod["label"])
+            st.caption(f"{info['driver']} · {info['width']} x {info['height']} "
+                       f"{info['dtype']} · {info['megapixels']:.0f} megapixels · "
+                       f"read windowed, the file is never loaded whole")
+
+            c1, c2, c3 = st.columns(3)
+            line = c1.number_input("Centre line", 0, int(info["height"]) - 1,
+                                   min(31260, int(info["height"]) // 2), step=1000,
+                                   key="lp_line")
+            samp = c2.number_input("Centre sample", 0, int(info["width"]) - 1,
+                                   int(info["width"]) // 2, step=500, key="lp_samp")
+            size = c3.selectbox("Window (px)", [1024, 2048, 4096, 8192], index=2,
+                                key="lp_size")
+
+            half = int(size) // 2
+            line0 = int(np.clip(line - half, 0, info["height"] - size))
+            samp0 = int(np.clip(samp - half, 0, info["width"] - size))
+            st.caption(f"lines {line0}–{line0 + int(size)}, "
+                       f"samples {samp0}–{samp0 + int(size)} — "
+                       f"{int(size) ** 2 / 1e6:.1f} Mpx, "
+                       f"{int(size) ** 2 / (info['width'] * info['height']) * 100:.2f}% "
+                       f"of the strip")
+
+            if st.button("Read window as source", key="lp_read"):
+                t0 = time.time()
+                arr = read_planetary(prod["label"], line0=line0, samp0=samp0,
+                                     height=int(size), width=int(size))
+                st.session_state["lp_loaded"] = {
+                    "array": arr, "name": prod["name"],
+                    "line0": line0, "samp0": samp0, "size": int(size),
+                    "seconds": time.time() - t0,
+                }
+                st.session_state.pop("m3_results", None)
+
+            loaded = st.session_state.get("lp_loaded")
+            if loaded:
+                # Backticks, not bold: PDS4 product names are full of
+                # underscores, which markdown reads as emphasis and eats.
+                st.success(
+                    f"Read {loaded['size']} x {loaded['size']} from "
+                    f"`{loaded['name']}` in {loaded['seconds'] * 1000:.0f} ms "
+                    f"— {loaded['array'].nbytes / 1e6:.1f} MB of a "
+                    f"{prod['size_bytes'] / 1e9:.2f} GB product."
+                )
+                if st.button("Clear", key="lp_clear"):
+                    st.session_state.pop("lp_loaded", None)
+                    st.session_state.pop("m3_results", None)
+                    st.rerun()
+                return (loaded["array"],
+                        f"{loaded['name']} [{loaded['line0']}:{loaded['size']}]",
+                        ("local", loaded["name"], loaded["line0"], loaded["samp0"],
+                         loaded["size"]))
+        except Exception as e:  # noqa: BLE001 — never break Mode 3 over an optional path
+            st.error(f"Could not read that product: `{type(e).__name__}: {e}`")
+    return None, None, None
+
+
 def _geotiff_download(key, results):
     """
     Offer the registered product as a GeoTIFF when its reference is georeferenced.
@@ -1176,7 +1276,26 @@ else:
     src_img = ref_img = None
     active_label = source_id = source_gt = None
 
-    if u_src and u_ref:
+    # A local PDS4 product can stand in for the source upload. Pairing it with an
+    # uploaded reference is the realistic operational shape: the 1.2 GB product
+    # stays on disk, the basemap is small enough to hand over.
+    lp_img, lp_label, lp_id = local_product_control()
+
+    if lp_img is not None and u_ref is not None:
+        try:
+            src_img, w_src = prep_upload(lp_img, label="Source")
+            ref_img, w_ref = prep_upload(np.array(Image.open(u_ref)), label="Reference")
+            for w in w_src + w_ref:
+                st.warning(w)
+            active_label = f"{lp_label} → {u_ref.name}"
+            source_id = lp_id + (u_ref.name, u_ref.size)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Could not prepare that pair: `{type(e).__name__}: {e}`")
+    elif lp_img is not None:
+        st.info("Product window loaded. Now upload a **fixed reference image** "
+                "above to register it against.")
+
+    if src_img is None and u_src and u_ref:
         try:
             src_img, w_src = prep_upload(np.array(Image.open(u_src)), label="Source")
             ref_img, w_ref = prep_upload(np.array(Image.open(u_ref)), label="Reference")
