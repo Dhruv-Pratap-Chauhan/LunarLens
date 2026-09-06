@@ -59,19 +59,28 @@ if not exist "venv\Scripts\python.exe" (
 )
 
 REM -- PyTorch ---------------------------------------------------------------
-REM Installed separately because the correct wheel depends on the GPU. The CPU
-REM build below works everywhere; for an NVIDIA card, get the CUDA command for
-REM your driver from https://pytorch.org/get-started/locally/ and run it in this
-REM venv instead - src/config.py picks CUDA up automatically, no code change.
+REM Installed separately because the correct wheel depends on the GPU, which
+REM requirements.txt cannot express. If an NVIDIA card is present the CUDA build
+REM is tried first and falls back to CPU on failure, so a driver mismatch costs
+REM speed rather than the whole install. src/config.py detects CUDA on its own.
 venv\Scripts\python.exe -c "import torch" >nul 2>&1
 if errorlevel 1 (
-    echo Installing PyTorch ^(CPU build - see the note in this script for CUDA^)...
     venv\Scripts\python.exe -m pip install --upgrade pip >nul
+    where nvidia-smi >nul 2>&1
+    if errorlevel 1 goto :torch_cpu
+
+    echo NVIDIA GPU detected - installing the CUDA build of PyTorch...
+    venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+    if not errorlevel 1 goto :torch_done
+    echo CUDA build failed, falling back to the CPU build...
+
+    :torch_cpu
     venv\Scripts\python.exe -m pip install torch torchvision
     if errorlevel 1 (
         echo PyTorch installation failed.
         exit /b 1
     )
+    :torch_done
 )
 
 REM -- Everything else -------------------------------------------------------
@@ -94,14 +103,29 @@ if errorlevel 1 (
     )
 )
 
+REM -- Warm the caches -------------------------------------------------------
+REM Model weights and the demo datasets are fetched on first use. Doing it here
+REM rather than on the first click means nobody watches a 60-second pause during
+REM a demo. Needs outbound HTTPS; failure is not fatal, just slower later.
+if not exist "data\real\manifest.json" (
+    echo First run - downloading model weights and building demo datasets...
+    echo This needs internet and takes a few minutes. Once only.
+    venv\Scripts\python.exe -c "from src.pipeline import LunarRegistrationPipeline; LunarRegistrationPipeline(); from src.build_demo_data import build; build(force=False)"
+    if errorlevel 1 (
+        echo   Warm-up did not complete - check the network. The app still starts,
+        echo   but the first registration will be slow.
+    )
+)
+
+venv\Scripts\python.exe -c "from src.config import DEVICE, MODEL_SIZE; print(f'Engine: {DEVICE}   Profile: {MODEL_SIZE}')"
 if exist "data\real\isro" (
     echo Real Chandrayaan-2 data: found
 ) else (
     echo Real Chandrayaan-2 data: none - Mode 1 will use the public NASA/JAXA stand-in
 )
 echo.
-echo Launching - the first run downloads model weights ^(~15-60s^). The browser
-echo opens automatically once ready. Press Ctrl+C here to stop.
+echo Launching. The browser opens automatically once ready.
+echo Press Ctrl+C here to stop.
 echo.
 
 venv\Scripts\python.exe -m streamlit run app.py --server.port=%PORT%

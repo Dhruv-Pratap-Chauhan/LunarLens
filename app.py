@@ -1137,8 +1137,18 @@ with st.sidebar:
     ransac_thresh = st.slider("RANSAC inlier threshold (px)", 0.5, 8.0, 3.0, 0.5,
                               help="Max reprojection error for a match to count as an inlier. Lower = stricter geometry, fewer but tighter tie-points.")
     st.markdown("### Advanced models")
-    enable_mc_dropout = st.checkbox("MC Dropout uncertainty", value=True,
-                                    help=f"{CFG['mc_dropout_passes']} stochastic descriptor passes → per-tie-point confidence.")
+    # MC Dropout runs the matcher N more times, which roughly doubles a run. On
+    # GPU/MPS that is a second or two; on CPU it took Mode 1 from 11.5 s to
+    # 23.1 s, measured. Mean confidence sits at 0.999 on healthy pairs either
+    # way, so it is not worth twenty seconds of silence in front of an audience.
+    # Default off on CPU, on where the hardware can absorb it.
+    _on_cpu = str(DEVICE) == "cpu"
+    enable_mc_dropout = st.checkbox(
+        "MC Dropout uncertainty", value=not _on_cpu,
+        help=(f"{CFG['mc_dropout_passes']} stochastic descriptor passes → per-tie-point "
+              f"confidence. Roughly doubles runtime"
+              + (" — measured at ~12 s extra on this CPU-only machine, so it is off "
+                 "by default here." if _on_cpu else ".")))
     enable_hierarchical = st.checkbox("Hierarchical coarse-to-fine", value=False,
                                       help="3-stage 256 → 512 → 1024 px matching. Recommended for large scale or viewpoint gaps.")
     enable_dense_fallback = st.checkbox("Dense fallback when features fail", value=True,
