@@ -898,8 +898,15 @@ def render_results(results, key):
                       delta_color="normal" if g < 0.5 else "inverse")
     est = report.get("estimator")
     if est and "dense" in est:
-        st.info("Registered by **dense area correlation** — sparse feature matching found no transform for this pair. "
-                "This is the expected route for imagery whose illumination differs too much for repeatable keypoints.")
+        msg = ("Registered by **dense area correlation** — sparse feature matching found no transform for this pair. "
+               "This is the expected route for imagery whose illumination differs too much for repeatable keypoints.")
+        sim = report.get("dinov2_similarity")
+        if sim is not None:
+            msg += (f"\n\nDINOv2 cross-modal similarity was **{sim:.3f}** on this pair — the terrain *was* "
+                    f"recognised semantically; it is keypoint correspondence that failed, not scene understanding.")
+        st.info(msg)
+    if report.get("uncertainty_not_applicable"):
+        st.caption(f"No MC-Dropout confidence shown: {report['uncertainty_not_applicable']}")
     if has_gt:
         st.caption("Inlier RMSE measures keypoint scatter and moves with the RANSAC threshold. "
                    "Ground-truth error compares the estimated transform with the exact warp used to build this pair — "

@@ -457,7 +457,26 @@ reference coordinates, so the RANSAC fit is to absolute positions rather than to
 offsets. A pass that cannot improve on its predecessor is discarded rather than
 accepted.
 
-### 5A.5 Where it sits
+### 5A.5 What the other stages mean on a dense result
+
+The dense path reuses the sparse path's verification wholesale but not its
+diagnostics, and the difference matters:
+
+| Stage | On a dense result |
+|---|---|
+| **LO-RANSAC + gates** | **Fully applied.** Correlation tie-points go through the same `ransac_homography`, degeneracy checks and inlier gates. A dense result is held to the sparse standard. |
+| **DINOv2 similarity** | **Carried across from the sparse attempt.** It is most informative here — evidence the terrain was recognised semantically even though no keypoint survived. On the polar OHRC pair it reads **0.841** while sparse matching finds nothing. |
+| **MC Dropout** | **Not reported.** It perturbs the *sparse* matcher's descriptors and measures how far its keypoints wander. Those keypoints are not the tie-points behind a dense result — they are the ones that just failed verification. |
+
+That last row was a real defect, caught by asking what the number actually
+described. A dense run reported `mean_confidence = 0.985` over **82** sparse
+keypoints beside **194** dense tie-points that were never measured: a reassuring
+figure attached to the wrong thing. The report now omits it and records why.
+
+The general rule: a metric must describe the result it sits next to, or not
+appear at all.
+
+### 5A.6 Where it sits
 
 The pipeline runs it as a **fallback**: sparse matching first, dense only when
 sparse produces no accepted transform (`enable_dense_fallback`, on by default),

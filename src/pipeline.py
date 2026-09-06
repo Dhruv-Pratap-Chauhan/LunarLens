@@ -232,7 +232,14 @@ class LunarRegistrationPipeline:
                 scale_ratio=scale_ratio, ransac_threshold=ransac_thresh)
             dense_stages = dense_result.get("stages", [])
             if dense_result["verify_result"].get("homography") is not None:
-                match_result = dense_result["match_result"]
+                # DINOv2 ran during the sparse attempt and its similarity score
+                # is *most* informative here: it is the evidence that the terrain
+                # was recognised semantically even though no keypoint survived.
+                # Replacing match_result wholesale would discard it exactly when
+                # it matters, so carry it across.
+                semantic = {k: v for k, v in (match_result or {}).items()
+                            if k.startswith("dinov2_")}
+                match_result = {**dense_result["match_result"], **semantic}
                 verify_result = dense_result["verify_result"]
                 H = verify_result["homography"]
                 estimator = "dense area correlation (sparse fallback)"
@@ -252,8 +259,24 @@ class LunarRegistrationPipeline:
                       f"{verify_result['dense_rejection_reason']}")
 
         # ── 5. Monte Carlo Dropout Uncertainty Estimation ──────────────
+        # MC Dropout perturbs the *sparse* matcher's descriptors and measures how
+        # far its keypoints wander. When the dense estimator produced the
+        # transform, those keypoints are not the tie-points behind the result --
+        # they are the ones that just failed verification. Reporting their
+        # confidence beside a dense result attaches a reassuring number to the
+        # wrong thing, so it is skipped and the reason recorded instead.
         uncertainty_result = None
-        if enable_mc_dropout:
+        uncertainty_skipped = None
+        if enable_mc_dropout and "dense" in estimator:
+            uncertainty_skipped = (
+                "MC Dropout measures sparse keypoint stability. This pair was "
+                "registered by dense area correlation, whose tie-points come from "
+                "window correlation rather than keypoints, so the figure would not "
+                "describe the result shown."
+            )
+            _step(5, "Monte Carlo Dropout: not applicable to a dense result")
+            print(f"      {uncertainty_skipped}")
+        elif enable_mc_dropout:
             mc_passes = self.cfg.get("mc_dropout_passes", 10)
             _step(5, f"Monte Carlo Dropout uncertainty ({mc_passes} passes)")
             try:
@@ -276,6 +299,11 @@ class LunarRegistrationPipeline:
                 }
         else:
             _step(5, "Monte Carlo Dropout: skipped")
+
+        if uncertainty_skipped:
+            report_uncertainty_note = uncertainty_skipped
+        else:
+            report_uncertainty_note = None
 
         # ── 6. Image Registration & Evaluation ─────────────────────────
         _step(6, "Warping source into reference frame & compiling report")
@@ -311,6 +339,8 @@ class LunarRegistrationPipeline:
 
         # Which estimator produced the result, and what the dense stage did.
         report["estimator"] = estimator
+        if report_uncertainty_note:
+            report["uncertainty_not_applicable"] = report_uncertainty_note
         if dense_stages:
             report["dense_stages"] = dense_stages
 
