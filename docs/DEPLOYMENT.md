@@ -17,6 +17,22 @@ How LunarLens is installed, deployed, hardened and operated.
 Requires Python 3.10+ and outbound HTTPS on first run (to fetch model weights
 and imagery). Everything works offline afterwards.
 
+### Launchers
+
+| Platform | Command | Sets up on first run? |
+|---|---|---|
+| macOS / Linux | `./start.sh` | **No** — it checks for the venv and prints the setup commands if missing |
+| Windows | `start.bat` | **Yes** — creates the venv and installs dependencies when absent |
+
+Both refuse to collide with an instance already on port 8501: they reopen the
+browser instead, and `--fresh` stops the running one first.
+
+`start.sh` is deliberately Unix-only (`lsof`, `open`, `venv/bin/`); on Windows
+use `start.bat`, which is the equivalent for `netstat`, `start` and
+`venv\Scripts\`.
+
+### Manual setup
+
 ```bash
 git clone <repository-url>
 cd LunarLens
@@ -29,6 +45,17 @@ pip install -r requirements.txt   # pulls the pinned LightGlue commit
 
 streamlit run app.py
 ```
+
+**PyTorch is installed separately and deliberately.** The correct wheel depends
+on the GPU, and `requirements.txt` cannot express that. The command above gives
+a CPU build, which works everywhere; for an NVIDIA card take the CUDA command
+for your driver from <https://pytorch.org/get-started/locally/> and run it in
+the venv instead. Nothing in the code changes — `src/config.py` detects CUDA on
+its own.
+
+**git must be on PATH.** `requirements.txt` pins LightGlue to an exact commit
+and fetches it from GitHub, so a machine without git fails at install with a
+misleading error.
 
 First launch downloads DINOv2 weights (~85 MB) and builds the real-imagery
 datasets from NASA Trek (~9 MB of stitched patches, cached to `data/real/`).
