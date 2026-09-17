@@ -19,7 +19,7 @@
 - `prefers-reduced-motion: reduce` gets still or instant versions of every motion.
 - Desktop first; phones and tablets must not break (no horizontal overflow) but get no bespoke design.
 - Story chapter captions stay general (no run numbers); numbers are fine as evidence (charts, demo readout, gallery).
-- Streamlit (`app.py`, `start.sh`, `start.bat`) unchanged.
+- Streamlit has been retired (2026-09-17); the web app is the only interface. Production: https://lunarlens.online via `deploy.sh`.
 - Server binds 127.0.0.1; products referenced by index; no client-sent paths.
 - Scroll benchmark after every visual task: 0 frames over 20 ms on the reference machine (M1, 1487×1058).
 - One commit per task, message ending with the Co-Authored-By trailer. Do not push without asking.

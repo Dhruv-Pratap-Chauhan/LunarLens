@@ -1,9 +1,9 @@
-# Web frontend
+# Web app
 
-A cinematic, 3D web frontend for the LunarLens engine, served by FastAPI from
-one local process. It has the same workspaces, settings, messages and
-evaluation report as the Streamlit dashboard. Streamlit itself is unchanged
-and still starts with `./start.sh`.
+A cinematic, 3D web app for the LunarLens engine, served by FastAPI from one
+process: a landing page that tells the story of a registration, and three
+workspaces that run it. It replaced the original Streamlit dashboard, whose
+behaviour it reproduces (see Tests). Live at https://lunarlens.online.
 
 Design decisions and the full feature-parity checklist are in
 [superpowers/specs/2026-09-17-web-frontend-design.md](superpowers/specs/2026-09-17-web-frontend-design.md).
@@ -12,8 +12,11 @@ Design decisions and the full feature-parity checklist are in
 
 ```bash
 pip install -r requirements.txt
-./start_web.sh
+./start.sh
 ```
+
+On Windows, `start.bat` also creates the virtual environment and installs
+PyTorch (CUDA when it works, CPU otherwise) before launching.
 
 | URL | Page |
 |---|---|
@@ -22,7 +25,7 @@ pip install -r requirements.txt
 | http://localhost:8000/api/docs | Interactive API reference |
 
 The page opens straight away and shows "Engine starting" while the models load.
-`./start_web.sh --fresh` restarts a running instance. `LUNARLENS_WEB_PORT`
+`./start.sh --fresh` restarts a running instance. `LUNARLENS_WEB_PORT`
 overrides the port. The server binds to 127.0.0.1 only.
 
 ## Layout
@@ -40,9 +43,10 @@ overrides the port. The server binds to 127.0.0.1 only.
 | `web/assets/lunar` | Baked scene data, 1.3 MB |
 | `tools/build_web_assets.py` | Rebuilds everything in `web/vendor`, `web/fonts` and `web/assets/lunar` |
 
-`app.py` keeps its own copies of the helper logic. `tests/test_service.py`
-extracts those functions from `app.py` and checks the service agrees with them
-on identical inputs, including inputs either side of each threshold.
+`src/service.py` began as the Streamlit dashboard's helper logic. That
+dashboard is retired; `tests/test_service.py` pins the service to its recorded
+outputs (`tests/golden/streamlit_parity.json`) on inputs either side of each
+threshold, so behaviour cannot drift unnoticed.
 
 ## API
 
@@ -54,7 +58,7 @@ on identical inputs, including inputs either side of each threshold.
 | `GET /api/jobs/{id}/events` | SSE: `queued`, `progress {step,total,message}`, `sensor {...}`, `done`, `failed {message,hint}` |
 | `GET /api/results/{id}` | Everything the report shows |
 | `GET /api/results/{id}/image/{source,reference,warped,source_on_reference,similarity}.png` | Report images |
-| `GET /api/results/{id}/report.json` | Same content as Streamlit's JSON download |
+| `GET /api/results/{id}/report.json` | Every metric, the homography and coarse-to-fine stages |
 | `GET /api/results/{id}/geotiff` | Registered product, when the reference has a known grid |
 | `GET /api/fusion/{id}/{basemap,<sensor>}.png` | Fusion layers, composited in the browser |
 | `GET /api/products` | Local PDS4 products, by index |
@@ -113,7 +117,7 @@ GDAL-written PDS4 product, so it runs in about a second without models.
 
 `tools/webcheck/` drives a headless Chrome over the DevTools Protocol with no
 npm dependencies (Node 22+ and Google Chrome). Start the server first
-(`./start_web.sh`), then:
+(`./start.sh`), then:
 
 ```bash
 node tools/webcheck/run.mjs smoke              # named checks from tools/webcheck/checks/

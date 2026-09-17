@@ -232,7 +232,7 @@ ISRO itself ships as the browse product:
 | MC-Dropout confidence | 0.99 |
 | Without scale bridging | 0.283 px |
 
-The pair declares a 4× resolution gap through its sensor GSD, so the dashboard
+The pair declares a 4× resolution gap through its sensor GSD, so the app
 enables scale bridging for it automatically rather than expecting the operator
 to know which box to tick.
 
@@ -267,9 +267,10 @@ Chandrayaan-2 products: [docs/DATA.md](docs/DATA.md).
 
 ---
 
-## The dashboard
+## The web app
 
-Three workspaces:
+Live at **https://lunarlens.online**. A landing page tells the story of a
+registration in 3D; the workspaces at `/app` run it. Three workspaces:
 
 **Quick demo** — one-click registration of Kaguya Terrain Camera imagery onto
 the LRO WAC basemap at Tycho Crater, scored against ground truth.
@@ -286,16 +287,19 @@ traceback.
 Every result includes live six-stage progress, correspondence visualisation, a
 draggable before/after slider, blend and false-colour overlays, a DINOv2
 similarity heatmap, MC-Dropout confidence histogram, 4×4 tie-point distribution
-grid, and a downloadable JSON report.
+grid, a downloadable JSON report and, where the reference is georeferenced, a
+GeoTIFF of the registered product.
 
 ---
+
+## Quick start
 
 ### macOS / Linux
 ```bash
 python3 -m venv venv && source venv/bin/activate
 pip install torch torchvision
 pip install -r requirements.txt
-streamlit run app.py
+./start.sh                            # http://localhost:8000
 ```
 
 ### Windows (Automated Setup)
@@ -319,8 +323,8 @@ python -m src.build_demo_data --force # rebuild datasets from source
 
 **Optimization Note:** On CPU-only hosts, Monte Carlo Dropout is now disabled by default to save ~12 seconds per run. It remains active by default on CUDA/MPS devices.
 
-Deployment, security posture and operations:
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+The web app's structure, API and quality checks: [docs/WEB.md](docs/WEB.md).
+Deployment, security posture and operations: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
@@ -332,6 +336,7 @@ Deployment, security posture and operations:
 | [DATA.md](docs/DATA.md) | Data sources, provenance, ground-truth derivation, adding Chandrayaan-2 data |
 | [BENCHMARKS.md](docs/BENCHMARKS.md) | Methodology, full results, control experiment, estimator selection |
 | [ROADMAP.md](docs/ROADMAP.md) | Where the system loses accuracy and what removes each limitation |
+| [WEB.md](docs/WEB.md) | Web app: layout, API, the 3D landing story, quality checks |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Setup, VPS deployment, Docker, security, troubleshooting |
 
 ---
@@ -339,13 +344,18 @@ Deployment, security posture and operations:
 ## Project layout
 
 ```
-app.py                      Streamlit dashboard
+start.sh / start.bat        Launch the web app locally
 benchmark.py                Accuracy benchmark against ground truth
 run_demo.py                 Headless single-pair CLI
-deploy.sh                   Mirror, install, warm up, restart
+deploy.sh                   Deploy to the VPS (deploy/: systemd unit, nginx site)
+
+server/                     FastAPI app: JSON API, job queue, static site
+web/                        Landing page and workspaces (HTML, CSS, JS, Three.js)
+tools/                      Asset bake (build_web_assets.py) and browser checks (webcheck/)
 
 src/
   config.py                 Device, model profiles, thresholds, paths
+  service.py                Workflow logic behind the web API (validation, ground truth, exports)
   pipeline.py               Six-stage orchestrator
   matcher.py                DINOv2 + SuperPoint + LightGlue
   geometric_verify.py       LO-RANSAC, degeneracy rejection, acceptance gates
@@ -356,7 +366,7 @@ src/
   preprocessing.py          CLAHE illumination normalisation
   registration.py           Warping, blending, false-colour overlay
   evaluation.py             Metrics and report assembly
-  visualize.py              Correspondence and dashboard rendering
+  visualize.py              Correspondence rendering
   data_loader.py            Loading, normalisation, resizing
   fetch_lunar_data.py       NASA Trek WMTS client and product catalogue
   fetch_quickmap.py         LROC QuickMap polar client — NAC polar mosaic, LOLA topography

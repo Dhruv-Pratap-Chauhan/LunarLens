@@ -70,12 +70,14 @@ Three layers:
 
 1. **`src/`** — the engine. Pure functions and small classes, no UI
    dependencies. Importable and testable on its own.
-2. **`app.py`** — Streamlit dashboard. Owns presentation, session state and
-   input validation only; contains no registration logic.
+2. **`server/` + `web/`** — the web app. `server/` is a FastAPI layer over
+   `src/service.py` (input validation, ground truth, exports) with a
+   one-at-a-time job queue; `web/` is the landing page and workspaces. Neither
+   contains registration logic. See [WEB.md](WEB.md).
 3. **`benchmark.py` / `run_demo.py`** — headless entry points that exercise the
    engine without the UI.
 
-The engine never imports from the UI. `app.py` is a consumer of `src`, which
+The engine never imports from the UI. The web app is a consumer of `src`, which
 means the pipeline can be embedded in a batch job, a notebook, or a service
 without modification.
 
@@ -623,7 +625,7 @@ Ground-truth matrices are defined on the *saved image* dimensions. The pipeline
 downsamples to `max_image_size`. Comparing without correction compares matrices
 in two different pixel frames and yields a meaningless number.
 
-The correction, in `app.py::attach_ground_truth` and `benchmark.py::rebase`:
+The correction, in `src/service.py::attach_ground_truth` and `benchmark.py::rebase`:
 
 ```
 H_working = S_ref @ H_truth @ S_source
@@ -779,7 +781,9 @@ from the module location, so the code runs unchanged on any machine.
 | `src/build_demo_data.py` | Builds datasets, computes georeferenced ground truth |
 | `src/generate_sample_data.py` | Synthetic control pair with an exactly known warp |
 | `src/extract_pds_patch.py` | Memory-mapped reader for raw PDS4 `.img` files |
-| `app.py` | Streamlit dashboard |
+| `src/service.py` | Workflow logic behind the web API |
+| `server/` | FastAPI app: JSON API, job queue, static site |
+| `web/` | Landing page and workspaces |
 | `benchmark.py` | Headless accuracy benchmark |
 | `run_demo.py` | Headless single-pair CLI |
 
@@ -809,7 +813,7 @@ choice can be re-examined rather than inherited on faith.
 `pip`) execute upstream code. Both are pinned to exact commits so a run is
 reproducible and an upstream push cannot change what executes.
 
-**Engine independent of UI.** `src/` has no Streamlit import. The dashboard is
+**Engine independent of UI.** `src/` has no web-framework import. The web app is
 one consumer among several possible ones. The matcher contract is deliberately
 narrow (see [ROADMAP.md §0](ROADMAP.md#0-model-upgrade-path)) so a stronger
 model is a new class rather than a refactor.
@@ -825,9 +829,10 @@ on dtype and magnitude with a wide margin, then clamps. The lesson generalises:
 a one-part-in-ten-million numerical artefact must never change how data is
 interpreted.
 
-**Results in session state.** Streamlit re-runs the whole script on every widget
-interaction. Results are stored in `st.session_state` so touching a slider or a
-tab never discards a completed run.
+**Results by id.** A run's full result lives server-side in a bounded store and
+is addressed by a random id, so changing a setting or a tab in the browser never
+discards a completed run, and a "settings changed since this run" notice says
+when a re-run would differ.
 
 ---
 

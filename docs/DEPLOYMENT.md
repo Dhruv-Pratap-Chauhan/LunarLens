@@ -24,11 +24,12 @@ and imagery). Everything works offline afterwards.
 | macOS / Linux | `./start.sh` | **No** — it checks for the venv and prints the setup commands if missing |
 | Windows | `start.bat` | **Yes** — creates the venv and installs dependencies when absent |
 
-Both refuse to collide with an instance already on port 8501: they reopen the
-browser instead, and `--fresh` stops the running one first.
+Both serve the app at http://localhost:8000 and refuse to collide with an
+instance already on that port: they reopen the browser instead, and `--fresh`
+stops the running one first.
 
-`start.sh` is deliberately Unix-only (`lsof`, `open`, `venv/bin/`); on Windows
-use `start.bat`, which is the equivalent for `netstat`, `start` and
+`start.sh` is deliberately Unix-only (`lsof`, `open`/`xdg-open`, `venv/bin/`);
+on Windows use `start.bat`, which is the equivalent for `netstat`, `start` and
 `venv\Scripts\`.
 
 ### Manual setup (macOS / Linux)
@@ -38,20 +39,20 @@ git clone <repository-url>
 cd LunarLens
 
 python3 -m venv venv
-source venv/bin/activate          
+source venv/bin/activate
 
 pip install torch torchvision     # install first; platform-specific wheels
 pip install -r requirements.txt   # pulls the pinned LightGlue commit
 
-streamlit run app.py
+./start.sh                        # or: uvicorn server.main:app --host 127.0.0.1 --port 8000
 ```
 
-### Automated Windows Setup
+### Automated Windows setup
 
-Windows users can simply run `start.bat`. This script handles everything required for a clean clone-and-run experience:
-1. **CUDA 12.8 installation**: Installs PyTorch with `cu128` (covering the latest Blackwell architectures and older).
-2. **CUDA Verification**: Runs a real matrix multiplication kernel test. If `nvidia-smi` exists but the kernel fails (e.g., driver mismatch), it gracefully uninstalls the GPU build and falls back to a CPU-only PyTorch installation.
-3. **Cache Warming**: Downloads the 85 MB DINOv2 weights and builds the sample datasets unconditionally before launching the Streamlit app. This eliminates the long pause on the first button click.
+`start.bat` handles a clean clone-and-run:
+1. **CUDA 12.8**: installs PyTorch with `cu128` (covering Blackwell and older cards).
+2. **CUDA verification**: runs a real matrix-multiplication kernel. If `nvidia-smi` exists but the kernel fails (e.g. driver mismatch), it uninstalls the GPU build and falls back to CPU.
+3. **Cache warming**: downloads the 85 MB DINOv2 weights and builds the sample datasets before launching, so the first run is not a long pause.
 
 **PyTorch is installed separately and deliberately.** The correct wheel depends
 on the GPU, and `requirements.txt` cannot express that. On Unix, the manual command above gives a CPU build, which works everywhere; for an NVIDIA card take the CUDA command for your driver from <https://pytorch.org/get-started/locally/> and run it in the venv instead. Nothing in the code changes — `src/config.py` detects CUDA on its own by launching a test kernel, falling back to MPS or CPU if it fails.
@@ -80,61 +81,64 @@ GPU/MPS acceleration, ~15–20 s on CPU.
 
 ## 2. VPS deployment
 
-`deploy.sh` performs a complete deployment: mirror, dependencies, warm-up,
-restart.
+Production runs at **https://lunarlens.online** on a shared Ubuntu VPS
+(`15.235.193.186`) that also hosts other services, so the deployment only ever
+touches its own directory, systemd unit and nginx site.
 
 ```bash
-./deploy.sh
+./deploy.sh            # sync, install, restart
+./deploy.sh --https    # also request / renew the Let's Encrypt certificate
+./deploy.sh --nginx    # re-install the nginx site from deploy/ (then run --https again)
 ```
 
 ### What it does
 
-1. **Mirrors the working tree** with `rsync --delete`, so the server matches
-   local exactly and deleted files do not linger. Protected by exclusion:
-   `venv/` (platform-specific binaries), `output/`, `.git/`, `.claude/`,
-   `__pycache__/`, `.pptx`, screenshots.
-2. **Installs pinned dependencies** from `requirements.txt`.
-3. **Warms the model cache** by constructing the pipeline once, so the first
-   visitor does not wait for DINOv2 to download. The step reports success or
-   failure explicitly rather than failing silently.
-4. **Restarts the systemd service** and prints its status.
+1. **Mirrors the working tree** to `/home/ubuntu/lunarlens` with
+   `rsync --delete`. Protected by exclusion: `venv/`, `output/`, `.git/`,
+   `archive/`, local tooling, and `data/real/isro` (PRADAN data may not be
+   redistributed; it is also purged on the server every deploy).
+2. **Python environment**: creates the venv on first run, installs the **CPU**
+   build of PyTorch (the host has no GPU), then `requirements.txt`, then warms
+   the model cache and datasets as the service user.
+3. **systemd**: installs `deploy/lunarlens.service` and restarts it.
+4. **nginx**: installs `deploy/nginx-lunarlens.conf` as the `lunarlens` site
+   only when absent — certbot edits the installed copy to add HTTPS, and a
+   blind overwrite would drop that — then tests and reloads nginx.
+5. Waits for `/api/health` to report `ready`.
+
+### Topology
+
+```
+Internet ──443──> nginx (lunarlens site, TLS by certbot)
+                    ├─ rate limits: 6 job submissions/min per IP, 20 req/s site-wide
+                    ├─ SSE passthrough for /api/jobs/{id}/events (no buffering)
+                    ├─ /api/products → [] (local PDS4 features disabled in public)
+                    └─ proxy ──> 127.0.0.1:8050  uvicorn server.main:app  (lunarlens.service)
+```
 
 ### systemd unit
 
-```ini
-[Unit]
-Description=LunarLens Streamlit App
-After=network.target
-
-[Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/lunarlens
-ExecStart=/home/ubuntu/lunarlens/venv/bin/python3 -m streamlit run app.py \
-          --server.port=8501 --server.address=0.0.0.0 --server.headless=true
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+`deploy/lunarlens.service` runs uvicorn on `127.0.0.1:8050` as `ubuntu`, with
+`Restart=always`. Because the host is shared it caps the unit: two threads for
+PyTorch/OpenCV/BLAS, `CPUQuota=200%`, `MemoryMax=3G`, `Nice=5`. Jobs already
+run one at a time (`server/jobs.py`), so a burst of visitors queues rather than
+multiplying CPU load.
 
 The warm-up in `deploy.sh` runs as the same user as the service, so the model
-cache it populates is the one the service reads. Running it as a different user
-would populate the wrong home directory and the warm-up would have no effect.
+cache it populates is the one the service reads.
 
 ### Verifying a deployment
 
 ```bash
-curl -s http://<host>:8501/_stcore/health          # expect: ok
-ssh <host> 'systemctl is-active lunarlens.service'
-ssh <host> 'sudo journalctl -u lunarlens.service -n 50 --no-pager'
+curl -s https://lunarlens.online/api/health | python3 -m json.tool   # "status": "ready"
+ssh ubuntu@15.235.193.186 'systemctl is-active lunarlens.service'
+ssh ubuntu@15.235.193.186 'sudo journalctl -u lunarlens.service -n 50 --no-pager'
 ```
 
-Confirm the deployed code matches local by comparing checksums:
+### DNS
 
-```bash
-md5 -q app.py                                       # macOS
-ssh <host> 'cd /home/ubuntu/lunarlens && md5sum app.py'
-```
+`lunarlens.online` has an A record `@ → 15.235.193.186` and a CNAME
+`www → lunarlens.online`. HTTPS for both names comes from `./deploy.sh --https`.
 
 ---
 
@@ -144,7 +148,7 @@ A `Dockerfile` is provided as an alternative to the systemd deployment.
 
 ```bash
 docker build -t lunarlens .
-docker run -p 8501:8501 lunarlens
+docker run -p 127.0.0.1:8000:8000 lunarlens
 ```
 
 Note that the image build installs dependencies but does not pre-download model
@@ -180,23 +184,21 @@ pipeline runs unchanged — GeoTIFF export is the only feature lost.
 
 ### Web application
 
-Configured in `.streamlit/config.toml`:
-
-| Setting | Value | Reason |
-|---|---|---|
-| `enableXsrfProtection` | `true` | Without it, any site can drive the app in a visitor's browser |
-| `enableCORS` | `true` | Restricts cross-origin access |
-| `maxUploadSize` | `50` (MB) | Bounds memory from a single upload |
-| `maxMessageSize` | `200` | Bounds websocket message size |
-| `enableStaticServing` | `false` | Prevents arbitrary file serving from the app root |
+- The app binds to `127.0.0.1`; only nginx is reachable from outside.
+- Products, windows, basemaps and results are addressed by index or random id;
+  the client never sends a file path. The local PDS4 features are disabled on
+  the public site at the proxy.
+- nginx rate-limits job submission (6/min per IP, burst 3) and the site as a
+  whole, and bounds request bodies to 64 MB.
+- Responses carry `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin` and `X-Frame-Options: SAMEORIGIN`.
 
 ### Input validation
 
-Uploads pass through `prep_upload()` in `app.py` before reaching the pipeline:
+Uploads pass through `decode_upload()` / `prep_upload()` in `src/service.py`
+before reaching the pipeline:
 
-- `Image.MAX_IMAGE_PIXELS = 60_000_000` — decompression-bomb guard; a crafted
-  small file that expands to gigapixels is refused with a clear message rather
-  than exhausting memory.
+- A 60-megapixel decompression-bomb guard, checked before decoding.
 - RGBA alpha stripped, single-channel squeezed, 16-bit downshifted to 8-bit.
 - Minimum 200 px on the short side; anything above 2048 px is downscaled with a
   visible notice.
@@ -218,9 +220,9 @@ than as a success.
 
 ### Not yet addressed
 
-**TLS.** The service listens on plain HTTP. XSRF cookies over HTTP on an
-untrusted network are weak. A reverse proxy (Caddy or nginx) terminating TLS is
-the recommended next deployment change.
+**Authentication.** Anyone can run registrations. Rate limits and the
+one-at-a-time job queue bound the cost, but a determined visitor can still keep
+the queue busy. A login or per-visitor quota is the next step if that happens.
 
 ---
 
@@ -229,9 +231,10 @@ the recommended next deployment change.
 | File | Purpose |
 |---|---|
 | `src/config.py` | Device, model profile, thresholds, paths, hub pin |
-| `.streamlit/config.toml` | Server security, upload limits, theme |
 | `requirements.txt` | Dependencies with the LightGlue commit pin |
-| `deploy.sh` | Mirror, install, warm up, restart |
+| `deploy.sh` | Mirror, install, warm up, restart, nginx, certificate |
+| `deploy/lunarlens.service` | systemd unit (uvicorn on 127.0.0.1:8050, resource caps) |
+| `deploy/nginx-lunarlens.conf` | nginx site: rate limits, SSE passthrough, product APIs disabled |
 | `Dockerfile` | Container build |
 | `.gitignore` | Excludes `venv/`, caches, generated data, tile cache |
 
@@ -270,7 +273,7 @@ synthetic control pair. It does not fail to boot.
 
 ## 7. Troubleshooting
 
-**App starts but Mode 2 reports datasets unavailable.**
+**The fusion workspace reports datasets unavailable.**
 Real imagery was not fetched. Run `python -m src.build_demo_data --force` and
 check outbound HTTPS to `trek.nasa.gov`.
 
@@ -290,8 +293,8 @@ and settings — it indicates a degenerate matrix passing validation, and the
 checks in `validate_homography` need extending.
 
 **Deployment succeeds but the server serves old code.**
-Confirm with checksums (§2). `rsync --delete` mirrors the tree, so a stale file
-means the deploy did not complete; re-run and read its output.
+`rsync --delete` mirrors the tree, so a stale file means the deploy did not
+complete; re-run and read its output. Browsers cache static files: hard-refresh.
 
 **Torch/CUDA mismatch on the server.**
 `deploy.sh` deliberately excludes `venv/` so local (macOS) binaries never
