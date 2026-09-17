@@ -166,11 +166,34 @@
     </section>
   </div>
 
+  <section class="try" id="try" aria-labelledby="try-title">
+    <div class="try-copy">
+      <p class="eyebrow-mono">Try it</p>
+      <h2 id="try-title">Put it in the wrong place.</h2>
+      <p>This strip of the lunar south pole starts where predicted orbit put it. Drag it anywhere near its ground and let go — the tie-points from a real LunarLens run find where it belongs.</p>
+      <p class="try-readout" aria-live="polite">Drag the strip, or focus it and press Enter.</p>
+      <button type="button" class="ghost try-reset">Reset</button>
+    </div>
+    <div class="try-stage" data-state="idle">
+      <canvas class="try-terrain" aria-hidden="true"></canvas>
+      <canvas class="try-lines" aria-hidden="true"></canvas>
+      <div class="try-strip" tabindex="0" role="button"
+           aria-label="Misplaced image strip. Drag it, or use the arrow keys to move it and Enter to register it.">
+        <img src="/static/assets/lunar/story_strip.jpg" alt="" draggable="false">
+      </div>
+      <svg class="try-reticle" viewBox="0 0 100 100" aria-hidden="true">
+        <path d="M0 18 V0 H18 M82 0 H100 V18 M100 82 V100 H82 M18 100 H0 V82" />
+      </svg>
+      <p class="try-hint" aria-hidden="true">Drag me</p>
+    </div>
+  </section>
+
   <footer class="credits">
     <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data. No Chandrayaan-2 imagery is included in this site.</p>
     <p>Type: Manrope (SIL Open Font License). 3D: three.js (MIT).</p>
   </footer>
 
   <script type="module" src="/static/js/landing.js"></script>
+  <script type="module" src="/static/js/playground.js"></script>
 </body>
 </html>

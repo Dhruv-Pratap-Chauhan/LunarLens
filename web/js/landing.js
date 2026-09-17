@@ -164,7 +164,6 @@ function onScroll() {
     ticking = false;
     const p = progress();
     scene && scene.setProgress(p);
-    body.classList.toggle("in-story", p > 0.85);
     // The header condenses once the hero has mostly scrolled away, and its
     // hairline fills across the six chapters.
     body.classList.toggle("nav-condensed", p > 0.55);
@@ -182,6 +181,8 @@ function onScroll() {
     const endSpan = layout.spans[layout.spans.length - 1];
     const room = Math.max(1, Math.min(layout.vh * 0.4, layout.maxScroll - (endSpan.top + endSpan.span)));
     const beyond = (window.scrollY - (endSpan.top + endSpan.span)) / room;
+    // The chapter index and story scrim belong to the story only.
+    body.classList.toggle("in-story", p > 0.85 && beyond < 0.6);
     copies.forEach((c, i) => {
       const t = p - (1 + i);
       const lastChapter = i === copies.length - 1;
