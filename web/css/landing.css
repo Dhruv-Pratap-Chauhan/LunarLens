@@ -153,7 +153,6 @@
 .chapter-copy > p:not(.chapter-index) {
   margin: 0; font-size: calc(19.5 * var(--h)); line-height: 1.55; color: var(--muted);
 }
-.num { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
 .actions-flow { display: flex; align-items: center; gap: calc(34 * var(--h)); margin-top: calc(40 * var(--h)); }
 .actions-flow .pill { height: calc(50 * var(--h)); padding: 0 calc(28 * var(--h)); font-size: calc(20.6 * var(--h)); }
 .actions-flow .ghost { font-size: calc(20.6 * var(--h)); }

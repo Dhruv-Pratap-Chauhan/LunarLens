@@ -93,19 +93,4 @@ window.addEventListener("load", remeasure);
 document.fonts && document.fonts.ready.then(remeasure);
 remeasure();
 
-// ── numbers from the baked run, not typed by hand ─────────────────────────
-Promise.all([
-  fetch("/static/assets/lunar/story_tiepoints.json").then((r) => r.json()),
-  fetch("/static/assets/lunar/pole_meta.json").then((r) => r.json()),
-]).then(([ties, meta]) => {
-  const set = (key, text) => document.querySelectorAll(`[data-bind="${key}"]`).forEach((el) => { el.textContent = text; });
-  const km = meta.correction_m / 1000;
-  set("offset", `${km.toFixed(2)} km`);
-  set("corrected", `${Math.round(meta.correction_m)} m`);
-  set("candidates", String(ties.run.candidates));
-  set("inliers", String(ties.run.inliers));
-  if (ties.run.rmse_px != null) set("rmse", `${ties.run.rmse_px.toFixed(2)} px`);
-  set("note", ` (${ties.run.inliers} of ${ties.run.candidates} candidates verified; the strip was rotated 11°, scaled 0.94× and relit before matching)`);
-}).catch(() => {});
-
 root.classList.add("js");

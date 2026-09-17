@@ -99,7 +99,7 @@
       <div class="chapter-pin"><div class="chapter-copy">
         <p class="chapter-index">002 / 006</p>
         <h2>A new image arrives in the wrong place.</h2>
-        <p>A fresh high-resolution strip is georeferenced from predicted orbit and pointing. Here it lands <b class="num" data-bind="offset">1.3 km</b> from the ground it actually shows — close enough to look right, far enough to be useless.</p>
+        <p>A fresh high-resolution image is placed on the Moon using predicted orbit and pointing. Small errors in those predictions move it away from the ground it actually shows — close enough to look right, too far to be trusted.</p>
       </div></div>
     </section>
     <section class="chapter" data-chapter="3">
@@ -113,21 +113,21 @@
       <div class="chapter-pin"><div class="chapter-copy">
         <p class="chapter-index">004 / 006</p>
         <h2>Matching finds the same ground.</h2>
-        <p>Contrast is normalised, then SuperPoint and LightGlue propose correspondences between the strip and the map — <b class="num" data-bind="candidates">344</b> candidate tie-points on this run, with DINOv2 embeddings and area correlation to fall back on when shading defeats keypoints.</p>
+        <p>Contrast is normalised, then learned features propose tie-points: places where the new image and the map show the same ground. When shading defeats keypoints, foundation-model embeddings and area correlation take over.</p>
       </div></div>
     </section>
     <section class="chapter" data-chapter="5">
       <div class="chapter-pin"><div class="chapter-copy">
         <p class="chapter-index">005 / 006</p>
         <h2>Verification rejects what disagrees.</h2>
-        <p>RANSAC keeps only tie-points that agree on one geometric transform, then checks they spread across the frame instead of clustering. <b class="num" data-bind="inliers">317</b> survive here, with an inlier RMSE of <b class="num" data-bind="rmse">1.18 px</b>.</p>
+        <p>Not every tie-point is right. RANSAC keeps only those that agree on one geometric transform, then checks they spread across the whole frame instead of clustering in one corner.</p>
       </div></div>
     </section>
     <section class="chapter" data-chapter="6">
       <div class="chapter-pin"><div class="chapter-copy">
         <p class="chapter-index">006 / 006</p>
         <h2>Registered.</h2>
-        <p>The strip is resampled onto the map's grid and exported as a GeoTIFF that opens on the right ground. Corrected <b class="num" data-bind="corrected">1334 m</b>.</p>
+        <p>The verified transform moves the image onto the map's grid. It is exported as a GeoTIFF that opens on the right ground in any GIS, alongside a report of how accurate the fit is.</p>
         <div class="actions actions-flow">
           <a class="pill pill-cta" href="/app"><span>Open workspace</span></a>
           <a class="ghost" href="/app#register">Register your own pair</a>
@@ -137,7 +137,7 @@
   </div>
 
   <footer class="credits">
-    <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data<span data-bind="note"></span>. No Chandrayaan-2 imagery is included in this site.</p>
+    <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data. No Chandrayaan-2 imagery is included in this site.</p>
     <p>Type: Manrope (SIL Open Font License). 3D: three.js (MIT).</p>
   </footer>
 
