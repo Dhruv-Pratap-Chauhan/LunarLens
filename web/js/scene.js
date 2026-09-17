@@ -39,7 +39,9 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
   } catch {
     return null;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  // The dimmed backdrop behind the workspaces does not need retina sharpness.
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, story ? 1.5 : 1);
+  renderer.setPixelRatio(pixelRatio);
   renderer.setClearColor(0x050505, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = story;
@@ -126,6 +128,8 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     Object.assign(sun.shadow.camera, { left: -0.62, right: 0.62, top: 0.62, bottom: -0.62, near: 0.1, far: 8 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.002;
+    // The terrain never moves, so the shadow map is redrawn only when the Sun does.
+    sun.shadow.autoUpdate = false;
 
     // Strip: a small draped grid whose vertices are recomputed as it moves.
     const SEG = 24;
@@ -167,6 +171,20 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     };
     const verified = makeSet(true);
     const rejected = makeSet(false);
+
+    // Compile shaders and upload textures now, while the hero is on screen, so the
+    // first frame of the dive does not stall. Colour and depth writes are off, so
+    // this frame looks exactly like the one before it.
+    terrain.visible = true;
+    terrainMat.colorWrite = terrainMat.depthWrite = false;
+    renderer.initTexture(nac);
+    renderer.initTexture(stripTex);
+    renderer.compile(scene, camera);
+    sun.shadow.needsUpdate = true;
+    renderer.render(scene, camera);
+    terrainMat.colorWrite = terrainMat.depthWrite = true;
+    terrain.visible = false;
+    sun.shadow.needsUpdate = true;
 
     const trueUV = meta.true_uv, nominalUV = meta.nominal_uv;
     return { meta, ties, terrain, terrainMat, strip, stripMat, stripUV, stripSize, frame, verified, rejected, toWorld, trueUV, nominalUV, CURVE };
@@ -227,6 +245,7 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
   let target = 0, current = 0;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = 0;
+  let dirty = true, shadowKey = "", lastRender = 0, frameEma = 16.7, sinceResolutionChange = 0, poleSeen = false, renderedLast = false;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -234,6 +253,7 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
     if (w === width && h === height) return;
     width = w; height = h;
+    dirty = true;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -247,10 +267,15 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
   function update(dt) {
     resize();
     const still = reduce.matches;
-    current = still ? target : current + (target - current) * (1 - Math.exp(-dt * 5));
+    // Nothing to draw when scroll and pointer have settled and the globe is out of view.
+    const settling = Math.abs(target - current) > 1e-4 ||
+      (!still && Math.abs(pointer.x - pointer.sx) + Math.abs(pointer.y - pointer.sy) > 1e-4);
+    current = still || Math.abs(target - current) < 1e-4 ? target : current + (target - current) * (1 - Math.exp(-dt * 5));
     if (!still) clock += dt;
     pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 3));
     pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 3));
+    if (settling) dirty = true;
+    if (pole && !poleSeen) { poleSeen = true; dirty = true; }
     const p = story ? current : 0;
     const wide = camera.aspect > 1.1;
 
@@ -265,6 +290,7 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     globePivot.scale.setScalar(lerp(1, 2.4, dive));
     globeMat.opacity = story ? 1 - smooth(1.9, 2.2, p) : 0.55;
     globe.visible = !!globeMat.map && globeMat.opacity > 0.01;
+    if (globe.visible && !still) dirty = true;          // it turns
 
     const globeCam = new THREE.Vector3(0, 0, lerp(wide ? 4.4 : 5.6, wide ? 3.5 : 4.6, turn));
     const globeLook = new THREE.Vector3(wide ? lerp(0.25, 0.3, turn) : 0, wide ? 0 : -0.2, 0);
@@ -286,6 +312,11 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
       sunAz = lerp(205, 330, sweep);
       sunEl = lerp(16, 5, smooth(2.9, 3.35, p)) + lerp(0, 5, smooth(3.9, 4.4, p));
       if (p >= 1.95) setSun(sunAz, sunEl);
+      const key = `${sun.position.x.toFixed(4)},${sun.position.y.toFixed(4)},${sun.position.z.toFixed(4)},${P.terrain.visible}`;
+      if (key !== shadowKey) {
+        shadowKey = key;
+        sun.shadow.needsUpdate = true;
+      }
 
       // Strip arrives in B, slides home in F.
       const arrive = smooth(2.3, 2.7, p);
@@ -348,8 +379,31 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     update(dt);
-    renderer.render(scene, camera);
+    // The backdrop turns slowly enough that 30 fps is indistinguishable.
+    const due = story || now - lastRender >= 32;
+    const rendered = dirty && due;
+    if (rendered) {
+      renderer.render(scene, camera);
+      if (renderedLast) adaptResolution(now - lastRender);   // only back-to-back frames say anything about speed
+      lastRender = now;
+      dirty = false;
+    }
+    renderedLast = rendered;
     raf = requestAnimationFrame(frame);
+  }
+
+  // If frames keep arriving late, draw fewer pixels rather than drop frames.
+  function adaptResolution(interval) {
+    if (!story) return;
+    frameEma = frameEma * 0.95 + interval * 0.05;
+    sinceResolutionChange++;
+    if (frameEma > 21 && pixelRatio > 1 && sinceResolutionChange > 90) {
+      pixelRatio = Math.max(1, pixelRatio - 0.25);
+      renderer.setPixelRatio(pixelRatio);
+      width = 0;                                       // force resize() to re-apply the size
+      sinceResolutionChange = 0;
+      frameEma = 16.7;
+    }
   }
 
   function start() {
@@ -362,6 +416,8 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
       cancelAnimationFrame(raf);
       raf = 0;
     } else {
+      frameEma = 16.7;
+      dirty = true;
       start();
     }
   }

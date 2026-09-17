@@ -33,15 +33,30 @@ const scene = !reduce.matches && webglAvailable()
 body.classList.add(scene ? "has-webgl" : "no-webgl");
 
 // ── scroll → progress ─────────────────────────────────────────────────────
-function progress() {
-  const vh = window.innerHeight;
+// Chapter positions in document coordinates, measured once per layout change
+// rather than on every scroll event. (offsetTop is relative to .story, not the
+// page, so it cannot be used directly.)
+let layout = null;
+function measure() {
   const y = window.scrollY;
-  if (y < vh) return y / vh;                       // hero scrolls out: 0..1
-  for (let i = 0; i < chapters.length; i++) {
-    const el = chapters[i];
-    const top = el.offsetTop;
-    const span = el.offsetHeight - (i === chapters.length - 1 ? vh : 0);
-    if (y < top + span || i === chapters.length - 1) {
+  layout = {
+    vh: window.innerHeight,
+    spans: chapters.map((el, i) => {
+      const r = el.getBoundingClientRect();
+      const top = r.top + y;
+      return { top, span: r.height - (i === chapters.length - 1 ? window.innerHeight : 0) };
+    }),
+  };
+}
+
+function progress() {
+  if (!layout) measure();
+  const { vh, spans } = layout;
+  const y = window.scrollY;
+  if (y < spans[0].top) return Math.min(1, y / Math.max(1, spans[0].top || vh));   // hero scrolls out: 0..1
+  for (let i = 0; i < spans.length; i++) {
+    const { top, span } = spans[i];
+    if (y < top + span || i === spans.length - 1) {
       return 1 + i + Math.min(1, Math.max(0, (y - top) / span));
     }
   }
@@ -72,8 +87,11 @@ function smoothstep(a, b, v) {
   return t * t * (3 - 2 * t);
 }
 window.addEventListener("scroll", onScroll, { passive: true });
-window.addEventListener("resize", onScroll);
-onScroll();
+const remeasure = () => { measure(); onScroll(); };
+window.addEventListener("resize", remeasure);
+window.addEventListener("load", remeasure);
+document.fonts && document.fonts.ready.then(remeasure);
+remeasure();
 
 // ── numbers from the baked run, not typed by hand ─────────────────────────
 Promise.all([
