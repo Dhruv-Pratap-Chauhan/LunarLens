@@ -421,6 +421,7 @@ select option { background: #111; }
   font-size: 17px; color: var(--ink);
 }
 .palette-input::placeholder { color: var(--faint); }
+.palette-input:focus-visible { box-shadow: inset 0 -1px 0 var(--verified); }
 .palette-list { list-style: none; margin: 0; padding: 8px; max-height: 360px; overflow-y: auto; }
 .palette-item {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;

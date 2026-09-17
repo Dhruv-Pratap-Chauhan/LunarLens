@@ -3,6 +3,12 @@
 
 export default async function palette(b) {
   await b.goto("/app#quick", 4500);
+  // Closed, the palette must not sit over the page: a real click reaches the page.
+  const clickTarget = await b.eval(`(() => {
+    const btn = document.querySelector('#ws-quick .pill-run'); btn.scrollIntoView({ block: 'center' });
+    const r = btn.getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.pill-run') ? 'button' : 'blocked';
+  })()`);
   await b.eval(`document.querySelector('.switcher a[data-ws="quick"]').focus()`);
 
   await b.key("k", ["Meta"]);
@@ -30,9 +36,9 @@ export default async function palette(b) {
   await b.sleep(300);
   const afterEscape = await b.eval(`({ open: !document.querySelector('.palette')?.hidden, restored: document.activeElement?.dataset?.ws === 'fusion' })`);
 
-  const ok = opened.open && opened.focused && opened.dialog && opened.items >= 6
+  const ok = clickTarget === "button" && opened.open && opened.focused && opened.dialog && opened.items >= 6
     && filtered.length >= 1 && /fusion/i.test(filtered[0])
     && afterEnter.hash === "#fusion" && afterEnter.open === false
     && slashOpen && afterEscape.open === false && afterEscape.restored;
-  return { ok, opened, filtered, afterEnter, slashOpen, afterEscape };
+  return { ok, clickTarget, opened, filtered, afterEnter, slashOpen, afterEscape };
 }

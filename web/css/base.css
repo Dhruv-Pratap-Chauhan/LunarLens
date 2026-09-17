@@ -24,7 +24,7 @@
   --muted: #a7a6a6;
   --nav: #b6b5b5;
   --strip: #8b8a8a;
-  --faint: #5f5e5e;
+  --faint: #7a7979;             /* 4.7:1 on the stage: the dimmest text that stays readable */
   --pill: #ffffff;
   --pill-ink: #050505;
   --line: rgba(255, 255, 255, 0.09);
@@ -48,6 +48,10 @@
 @supports (height: 100dvh) { :root { --u: calc(100dvh / 1058); } }
 
 *, *::before, *::after { box-sizing: border-box; }
+
+/* The hidden attribute always wins: component styles that set display (flex,
+   grid) must not resurrect an element that script has hidden. */
+[hidden] { display: none !important; }
 
 html { background: var(--stage); color-scheme: dark; }
 body {

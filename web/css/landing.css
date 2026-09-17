@@ -710,3 +710,11 @@ body::after {
   position: absolute; inset: 0; z-index: 1; pointer-events: none;
   background: radial-gradient(ellipse 85% 75% at 60% 45%, transparent 55%, rgba(0,0,0,.42) 100%);
 }
+
+/* Skip link: off-screen until focused. */
+.skip {
+  position: fixed; left: 16px; top: -60px; z-index: 110; padding: 10px 16px; border-radius: 999px;
+  background: var(--pill); color: var(--pill-ink); font-weight: 500; transition: top .25s var(--ease);
+}
+.skip:focus { top: 16px; }
+.hero:focus { outline: none; }
