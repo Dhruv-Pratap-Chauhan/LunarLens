@@ -41,3 +41,7 @@ data/real/isro/
 
 # LROC QuickMap polar tile cache (regenerated on demand)
 data/real/.quickmap_tiles/
+
+# Archived React scaffold - dependencies are restorable with npm install
+archive/react-scaffold/frontend/node_modules/
+archive/react-scaffold/frontend/dist/
