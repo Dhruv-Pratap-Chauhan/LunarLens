@@ -193,6 +193,21 @@ code { background: var(--wash); border: 1px solid var(--line); border-radius: 4p
 .progress-status { margin: 0 0 10px; font-size: 15px; }
 .progress[data-state="complete"] .progress-status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--verified); margin-right: 10px; vertical-align: 2px; }
 .progress[data-state="error"] .progress-status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rejected); margin-right: 10px; vertical-align: 2px; }
+.progress { display: flex; align-items: flex-start; gap: 28px; }
+.progress-text { flex: 1; min-width: 0; padding-top: 6px; }
+.ring-row { display: flex; gap: 22px; flex: none; }
+.ring-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ring-caption { font-size: 11px; color: var(--strip); max-width: 110px; text-align: center; line-height: 1.3; }
+.ring { position: relative; flex: none; line-height: 0; }
+.ring-arc { fill: none; stroke: var(--line-strong); stroke-width: 4; stroke-linecap: round; transition: stroke .4s var(--ease); }
+.ring-arc.is-done { stroke: var(--ink); }
+.ring-arc.is-active { stroke: var(--verified); stroke-dasharray: 6 5; animation: ring-flow .9s linear infinite; filter: drop-shadow(0 0 4px rgba(232,241,255,.6)); }
+.ring[data-state="error"] .ring-arc.is-done { stroke: var(--rejected); }
+@keyframes ring-flow { to { stroke-dashoffset: -22; } }
+.ring-centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; line-height: 1.1; }
+.ring-count { font-family: var(--mono); font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ring-name { font-size: 10.5px; color: var(--strip); letter-spacing: .06em; text-transform: uppercase; }
+.ring-row.is-multi .ring-count { font-size: 14px; }
 .progress-bar { height: 2px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .progress-bar span { display: block; height: 100%; width: 100%; background: var(--ink); transform-origin: left; transform: scaleX(var(--f, 0)); transition: transform .6s var(--ease); }
 .progress[data-state="error"] .progress-bar span { background: var(--rejected); }

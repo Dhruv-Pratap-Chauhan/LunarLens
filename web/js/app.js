@@ -5,6 +5,7 @@
 import { createScene, webglAvailable } from "./scene.js";
 import { ApiError, getJSON, postJSON, runJob } from "./api.js";
 import { renderResults } from "./results.js";
+import { progressRing } from "./ring.js";
 import { h, mount, clear, rich, fx, note, figure, table, loadImage, pixels, segmented, toast } from "./ui.js";
 
 const state = {
@@ -207,13 +208,21 @@ function header(index, title, ...desc) {
     h("p", { class: "lede" }, ...desc));
 }
 
-function progressPanel(label) {
-  const bar = h("div", { class: "progress-bar" }, h("span", {}));
+// Live progress: a six-stage ring per run (one per sensor for fusion) beside
+// the current status and a log of completed stages.
+function progressPanel(label, sensors = null) {
   const status = h("p", { class: "progress-status" }, ...rich(`Registering **${label}**…`));
   const lines = h("ol", { class: "progress-lines" });
-  const el = h("div", { class: "progress", role: "status", "aria-live": "polite" }, status, bar, lines);
-  const setBar = (f) => bar.firstChild.style.setProperty("--f", String(Math.max(0, Math.min(1, f))));
-  setBar(0.02);
+  const rings = sensors
+    ? Object.fromEntries(sensors.map((sensor) => [sensor.key, progressRing({ size: 96 })]))
+    : { main: progressRing() };
+  const ringRow = h("div", { class: `ring-row${sensors ? " is-multi" : ""}` },
+    Object.entries(rings).map(([key, ring]) => sensors
+      ? h("div", { class: "ring-cell" }, ring.el, h("span", { class: "ring-caption" }, sensors.find((x) => x.key === key).meta.instrument))
+      : ring.el));
+  const el = h("div", { class: "progress", role: "status", "aria-live": "polite" },
+    ringRow, h("div", { class: "progress-text" }, status, lines));
+  let current = sensors ? null : rings.main;
   return {
     el,
     status(text, kind = "running") {
@@ -221,16 +230,18 @@ function progressPanel(label) {
       el.dataset.state = kind;
     },
     step(ev) {
+      if (current) current.set(ev.step, ev.total);
+      if (sensors) return;                      // fusion logs one line per sensor instead
       mount(status, ...rich(`Step ${ev.step}/${ev.total} — ${ev.message}`));
       lines.append(h("li", {}, h("b", {}, `${ev.step}/${ev.total}`), " ", ev.message));
-      setBar(ev.step / ev.total);
     },
+    sensorStart(key) { current = rings[key]; },
+    sensorDone(key, ok) { ok ? rings[key].complete("Registered") : rings[key].fail("Rejected"); },
     line(text) { lines.append(h("li", {}, ...rich(text))); },
-    fraction: setBar,
     finish(kind, text) {
       el.dataset.state = kind;
       mount(status, ...rich(text));
-      setBar(1);
+      if (!sensors) kind === "error" ? rings.main.fail("Failed") : rings.main.complete("Registered");
       if (kind !== "error") lines.hidden = true;
     },
   };
@@ -355,7 +366,7 @@ function buildFusion() {
 
 async function runFusion({ m2, button, progressEl, out }) {
   button.disabled = true;
-  const panel = progressPanel("three sensors");
+  const panel = progressPanel("three sensors", m2.sensors);
   panel.status("Co-registering three sensors…");
   mount(progressEl, panel.el);
   clear(out);
@@ -364,14 +375,16 @@ async function runFusion({ m2, button, progressEl, out }) {
   const outcome = {};
   try {
     const done = await runJob(settingsForm("fusion"), {
+      progress: (ev) => panel.step(ev),
       sensor: (ev) => {
         if (ev.state === "running") {
+          panel.sensorStart(ev.key);
           panel.status(`Registering ${ev.name} onto the basemap…`);
           return;
         }
         finished += 1;
         outcome[ev.key] = ev;
-        panel.fraction(finished / total);
+        panel.sensorDone(ev.key, ev.ok);
         if (!ev.ok) {
           panel.line(`**${ev.name}** — could not be registered (${ev.reason || "no valid transform"})`);
         } else {
