@@ -36,12 +36,18 @@ overrides the port. The server binds to 127.0.0.1 only.
 | `server/engine.py` | Loads the pipeline on a background thread; runs pairs and fusion; bounded stores for results, windows and basemaps |
 | `server/jobs.py` | One worker thread, so runs never share the GPU; per-job event log streamed as Server-Sent Events |
 | `src/service.py` | Engine logic with no web imports: upload validation, ground truth, scale-bridge rule, advisory maths, report serialisation |
-| `web/index.html`, `web/js/landing.js` | Landing page |
-| `web/app.html`, `web/js/app.js`, `web/js/results.js` | Workspaces and the shared evaluation report |
-| `web/js/scene.js` | Three.js scene: the story on the landing page, the dimmed globe behind the workspaces |
-| `web/vendor`, `web/fonts` | three.js 0.170.0 (MIT) and Manrope (OFL), self-hosted so the site runs offline |
-| `web/assets/lunar` | Baked scene data, 1.3 MB |
-| `tools/build_web_assets.py` | Rebuilds everything in `web/vendor`, `web/fonts` and `web/assets/lunar` |
+| `web/index.html`, `web/js/landing.js` | Landing page: glass header, hero, scroll story, chapter index, workspace handoff |
+| `web/js/intro.js` | First-visit intro (once per browser, skippable, off under reduced motion) |
+| `web/js/playground.js` | "Try it": drag the misplaced strip and watch it register |
+| `web/js/sections.js` | Gallery sliders, pipeline diagram, proof charts |
+| `web/js/cursor.js` | Crosshair cursor (fine pointers only) |
+| `web/js/scene.js`, `web/js/moon-material.js` | Three.js: the story scene, the dimmed workspace backdrop, the lunar surface shader |
+| `web/app.html`, `web/js/app.js` | Workspaces: glass rail, top bar, progress rings (`ring.js`), ⌘K palette (`palette.js`), toasts |
+| `web/js/results.js`, `web/js/results3d.js` | The evaluation report and its 3D view |
+| `web/vendor`, `web/fonts` | three.js 0.170.0 (MIT), Manrope and IBM Plex Mono (OFL), self-hosted so the site runs offline |
+| `web/assets/lunar`, `web/assets/gallery`, `web/assets/benchmarks.json` | Baked scene data, gallery pairs, benchmark numbers for the charts |
+| `web/brand`, `web/site.webmanifest` | Favicon, app icons, share image (`og.html` → `og-image.png`), manifest |
+| `tools/build_web_assets.py` | Rebuilds vendor files, fonts, the globe relief map, the story run and the gallery |
 
 `src/service.py` began as the Streamlit dashboard's helper logic. That
 dashboard is retired; `tests/test_service.py` pins the service to its recorded
@@ -95,12 +101,27 @@ at 1.5) steps down towards 1 if frames keep arriving late. The workspace
 backdrop draws at 30 fps and pixel ratio 1. Measured on an M1 while scrolling
 the whole story: every frame on time at 60 Hz (p95 16.8 ms, worst 17.6 ms).
 
+### Below the story
+
+- **Try it** — the strip starts at its predicted position; drag it (or arrow
+  keys + Enter) and the baked tie-points pull it home with a reticle lock.
+- **Gallery** — before/after pairs from real engine runs on the public example
+  pairs, with tie-point counts and ground-truth error.
+- **Under the hood** — the five pipeline stages, lit in sequence.
+- **Proof** — headline numbers and charts from `web/assets/benchmarks.json`,
+  copied from [BENCHMARKS.md](BENCHMARKS.md) §3 and §6a.
+
+The globe uses a Lommel-Seeliger shader with relief from the LOLA + Kaguya DEM
+(60°N–60°S) and faint Earthshine; a sparse starfield, film grain and a
+vignette finish the plate.
+
 To rebuild the assets (needs internet once, and loads the models for the story
-run):
+run and the gallery):
 
 ```bash
 python tools/build_web_assets.py          # only what is missing
 python tools/build_web_assets.py --force  # everything
+node tools/webcheck/brand.mjs             # re-render icons and the share image (server running)
 ```
 
 ## Tests
@@ -120,10 +141,29 @@ npm dependencies (Node 22+ and Google Chrome). Start the server first
 (`./start.sh`), then:
 
 ```bash
-node tools/webcheck/run.mjs smoke              # named checks from tools/webcheck/checks/
+node tools/webcheck/run.mjs smoke moon app-shell ring palette results3d \
+  intro playground gallery sections polish a11y responsive   # every check
 node tools/webcheck/bench.mjs                  # 14 s scroll; fails on any frame over 20 ms
-python tools/webcheck/compare.py smoke-landing # screenshot vs baseline (--accept to update)
+python tools/webcheck/compare.py gallery       # screenshot vs baseline (--accept to update)
 ```
+
+| Check | Covers |
+|---|---|
+| `smoke` | Both pages load and render with no console errors |
+| `moon` | Earthshine on the night side, bright limb, relief detail at the terminator |
+| `app-shell` | Workspace indicator, condensing top bar, image skeletons, count-up metrics, toasts |
+| `ring` | Six-stage progress ring advances in order; one ring per fusion sensor |
+| `palette` | ⌘K / `/` open, filter, Enter, Escape restores focus; closed palette never blocks clicks |
+| `results3d` | 3D view renders, switches mode, releases its WebGL context |
+| `intro` | Plays once, holds the hero, hands over, skippable by key |
+| `playground` | Drag or keyboard registration lands on the true position |
+| `gallery` | Snapping track, before/after by drag and keyboard |
+| `sections` | Pipeline lights in order; charts match the benchmark data; footer links and credits |
+| `polish` | Plex Mono applied, grain subtle, cursor wraps controls, no cursor on touch |
+| `a11y` | Text contrast, visible focus ring on a keyboard walk, names, skip link, reduced motion |
+| `responsive` | No horizontal overflow at 375 and 768 px on either page |
+
+Baselines for `compare.py` are kept locally in `output/webcheck/baseline/`.
 
 Every check fails on console errors, and on a page that did not load, so a
 stopped server cannot pass. Screenshots go to `output/webcheck/` (git-ignored).
