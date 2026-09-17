@@ -25,6 +25,12 @@ rasterio>=1.3.0
 # Visualization
 matplotlib>=3.7.0
 
+# Web frontend - FastAPI serves web/ and the /api used by it (start_web.sh).
+# The Streamlit dashboard does not need these.
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+
 # Demo
 streamlit>=1.28.0
 
