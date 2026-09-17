@@ -46,9 +46,57 @@ export function note(kind, ...children) {
 }
 
 export function figure(src, caption, attrs = {}) {
-  return h("figure", { class: "fig", ...attrs },
-    h("div", { class: "fig-frame" }, h("img", { src, alt: caption, loading: "lazy", decoding: "async" })),
-    h("figcaption", {}, caption));
+  const frame = h("div", { class: "fig-frame is-loading" });
+  const img = h("img", { src, alt: caption, loading: "lazy", decoding: "async" });
+  // Shimmer until the image has arrived (or failed), instead of an empty box.
+  const settle = () => frame.classList.remove("is-loading");
+  img.addEventListener("load", settle, { once: true });
+  img.addEventListener("error", settle, { once: true });
+  if (img.complete && img.naturalWidth) settle();
+  frame.append(img);
+  return h("figure", { class: "fig", ...attrs }, frame, h("figcaption", {}, caption));
+}
+
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Count a metric up to its final text, e.g. "1.658 px", "81.1%", "592".
+ * The number is animated with the final text's own decimals and suffix, and
+ * the element ends on exactly the final text.
+ */
+export function countUp(el, finalText, { ms = 900 } = {}) {
+  el.dataset.final = finalText;
+  const m = /^(-?\d+(?:\.(\d+))?)(.*)$/.exec(finalText);
+  const done = () => { el.textContent = finalText; el.dataset.counted = "true"; };
+  if (!m || reduceMotion()) { done(); return; }
+  const to = Number(m[1]), decimals = (m[2] || "").length, suffix = m[3];
+  const start = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / ms);
+    const e = 1 - (1 - t) ** 3;
+    if (t >= 1) { done(); return; }
+    el.textContent = `${(to * e).toFixed(decimals)}${suffix}`;
+    requestAnimationFrame(step);
+  };
+  el.textContent = `${(0).toFixed(decimals)}${suffix}`;
+  requestAnimationFrame(step);
+}
+
+/** A short-lived status message, bottom-right. kind: info | success | error */
+export function toast(message, kind = "info", { ms = 4200 } = {}) {
+  let stack = document.querySelector(".toasts");
+  if (!stack) {
+    stack = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+    document.body.append(stack);
+  }
+  const item = h("div", { class: `toast toast-${kind}` }, h("i", { "aria-hidden": "true" }), h("span", {}, message));
+  stack.append(item);
+  requestAnimationFrame(() => item.classList.add("is-in"));
+  setTimeout(() => {
+    item.classList.remove("is-in");
+    setTimeout(() => item.remove(), 400);
+  }, ms);
+  return item;
 }
 
 export function table(headers, rows, cls = "") {

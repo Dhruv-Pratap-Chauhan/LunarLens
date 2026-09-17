@@ -44,6 +44,7 @@
 
       <nav class="switcher" aria-label="Workspace">
         <p class="rail-heading">Workspace</p>
+        <span class="switcher-indicator" aria-hidden="true"></span>
         <a href="#quick" data-ws="quick"><b>Quick demo</b><span>One-click run on a bundled pair</span></a>
         <a href="#fusion" data-ws="fusion"><b>Multi-sensor fusion</b><span>OHRC + TMC-2 + IIRS onto one grid</span></a>
         <a href="#register" data-ws="register"><b>Register any pair</b><span>Upload a pair or pick a bundled example</span></a>
@@ -58,6 +59,14 @@
     </aside>
 
     <main class="main" id="main" tabindex="-1">
+      <div class="app-bar">
+        <div class="app-bar-inner">
+          <span class="app-bar-crumb"><a href="/">LunarLens</a><i aria-hidden="true">/</i><span id="app-bar-title">Workspace</span></span>
+          <span class="app-bar-tools">
+            <span class="app-bar-engine" id="app-bar-engine"><i aria-hidden="true"></i><span>Engine starting</span></span>
+          </span>
+        </div>
+      </div>
       <div id="engine-status" class="engine-status"></div>
       <section class="ws" id="ws-quick" aria-label="Quick demo"></section>
       <section class="ws" id="ws-fusion" aria-label="Multi-sensor fusion" hidden></section>

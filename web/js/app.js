@@ -5,7 +5,7 @@
 import { createScene, webglAvailable } from "./scene.js";
 import { ApiError, getJSON, postJSON, runJob } from "./api.js";
 import { renderResults } from "./results.js";
-import { h, mount, clear, rich, fx, note, figure, table, loadImage, pixels, segmented } from "./ui.js";
+import { h, mount, clear, rich, fx, note, figure, table, loadImage, pixels, segmented, toast } from "./ui.js";
 
 const state = {
   health: null,
@@ -60,9 +60,15 @@ async function boot() {
   state.health = health;
   if (health.status === "error") {
     mount(statusEl, note("error", ...rich(`The engine failed to start: \`${health.error}\``)));
+    document.getElementById("app-bar-engine")?.classList.add("is-error");
     return;
   }
   clear(statusEl);
+  const engineChip = document.getElementById("app-bar-engine");
+  if (engineChip) {
+    engineChip.classList.add("is-ready");
+    engineChip.querySelector("span").textContent = `Engine ready · ${health.device}`;
+  }
   buildRail(health);
   try {
     state.datasets = await getJSON("/api/datasets");
@@ -89,9 +95,29 @@ function route() {
   document.querySelectorAll("[data-ws]").forEach((a) => {
     a.setAttribute("aria-current", a.dataset.ws === current ? "page" : "false");
   });
-  document.getElementById("main").scrollTo?.({ top: 0 });
+  const crumb = document.getElementById("app-bar-title");
+  if (crumb) crumb.textContent = { quick: "Quick demo", fusion: "Multi-sensor fusion", register: "Register any pair" }[current];
+  placeIndicator();
+  window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", route);
+
+// Sliding highlight behind the active workspace link.
+function placeIndicator() {
+  const indicator = document.querySelector(".switcher-indicator");
+  const active = document.querySelector('.switcher a[aria-current="page"]');
+  if (!indicator || !active) return;
+  indicator.style.transform = `translateY(${active.offsetTop}px)`;
+  indicator.style.height = `${active.offsetHeight}px`;
+  indicator.classList.add("is-placed");
+}
+window.addEventListener("resize", placeIndicator);
+
+// The top bar condenses once the page scrolls.
+const appBar = document.querySelector(".app-bar");
+const onAppScroll = () => appBar && appBar.classList.toggle("is-condensed", window.scrollY > 40);
+window.addEventListener("scroll", onAppScroll, { passive: true });
+onAppScroll();
 
 // ── settings rail ───────────────────────────────────────────────────────────
 function buildRail(health) {
@@ -237,13 +263,16 @@ async function runPair({ form, label, button, progressEl, out }) {
     const m = summary.metrics;
     if (summary.ok) {
       panel.finish("complete", `Registered in ${fx(m.elapsed_time_sec, 1)} s — ${m.inlier_match_count} tie-points, inlier RMSE ${fx(m.rmse, 3)} px`);
+      toast(`Registered in ${fx(m.elapsed_time_sec, 1)} s — ${m.inlier_match_count} tie-points`, "success");
     } else {
       panel.finish("error", "No geometrically consistent matches found");
+      toast("No geometrically consistent matches found", "error");
     }
     mount(out, renderResults(summary, resultsContext()));
     return summary;
   } catch (e) {
     panel.finish("error", e instanceof ApiError ? "Could not start the run" : "Registration failed");
+    toast(e instanceof ApiError ? "Could not start the run" : "Registration failed", "error");
     mount(progressEl, panel.el, failureNote(e));
     return null;
   } finally {
@@ -353,6 +382,7 @@ async function runFusion({ m2, button, progressEl, out }) {
     });
     const okCount = Object.values(outcome).filter((o) => o.ok).length;
     panel.status(`${okCount}/${Object.keys(outcome).length} sensors co-registered onto the basemap`, okCount === total ? "complete" : "error");
+    toast(`Registered ${okCount} of ${total} sensors onto the basemap`, okCount === total ? "success" : "error");
     const summaries = {};
     await Promise.all(Object.entries(done.results).map(async ([k, rid]) => {
       summaries[k] = await getJSON(`/api/results/${rid}`);
@@ -360,6 +390,7 @@ async function runFusion({ m2, button, progressEl, out }) {
     mount(out, fusedProduct(m2, done.fusion_id, summaries));
   } catch (e) {
     panel.finish("error", "Co-registration failed");
+    toast("Co-registration failed", "error");
     progressEl.append(failureNote(e));
   } finally {
     button.disabled = false;
@@ -696,6 +727,7 @@ function buildProductPanel(reg, onChange) {
             size: Number(size.value), band: p.count > 1 ? clampInt(band, 1, p.count) : 1,
           });
           reg.window = { ...w, name: p.name };
+          toast(`Read a ${w.size} px window in ${w.read_ms} ms`, "success");
           reg.basemap = null;
           renderWindow(p);
           onChange();
@@ -761,6 +793,7 @@ function buildProductPanel(reg, onChange) {
         try {
           const b = await postJSON(`/api/products/${p.index}/basemap`, { window_id: reg.window.window_id, margin, zoom });
           reg.basemap = b;
+          toast("Controlled basemap fetched", "success");
           mount(status, note("success", ...rich(
             `LROC NAC 1 m Polar Average **Controlled** Mosaic — ${b.px}x${b.px} at ${b.res_m.toFixed(3)} m/px, tiles ${b.tiles}, ` +
             `${Math.round(b.valid * 100)}% valid. Window centre ${Math.abs(b.lat).toFixed(3)}°S ${b.lon.toFixed(3)}°E, ` +

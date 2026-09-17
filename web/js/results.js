@@ -2,7 +2,7 @@
 // numbers; overlays, before/after and correspondences are composed here from
 // the same pixels.
 
-import { h, mount, rich, fx, finite, note, table, loadImage, pixels } from "./ui.js";
+import { h, mount, rich, fx, finite, note, table, loadImage, pixels, countUp } from "./ui.js";
 
 const GRID_RAMP = ["#1a1a1a", "#3a3530", "#6b5634", "#a47a3d", "#d9a44a"];
 
@@ -48,11 +48,14 @@ export function renderResults(summary, ctx) {
   }
 
   // Metric row.
-  const metric = (label, value, delta, tone = "off") =>
-    h("div", { class: "metric" },
+  const metric = (label, value, delta, tone = "off") => {
+    const valueEl = h("p", { class: "metric-value" });
+    countUp(valueEl, value);
+    return h("div", { class: "metric" },
       h("p", { class: "metric-label" }, label),
-      h("p", { class: "metric-value" }, value),
+      valueEl,
       h("p", { class: `metric-delta tone-${tone}` }, delta));
+  };
   const ratio = m.inlier_ratio || 0;
   const metrics = h("div", { class: "metrics" },
     metric("Inlier RMSE", finite(rmse) ? `${rmse.toFixed(3)} px` : "—", tier.label,
