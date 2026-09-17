@@ -127,7 +127,7 @@ def test_quick_job_streams_six_steps_then_a_full_result(make_client):
     assert res["geotiff"]["crs_label"] == "test"
     assert res["geotiff"]["res_m"] == pytest.approx(2.0)
     assert res["metrics"]["max_error"] is None                # inf is JSON-safe
-    assert len(res["matches"]["source"]) == 150               # Streamlit's draw cap
+    assert len(res["matches"]["source"]) == 150               # draw cap
     assert sum(res["matches"]["inlier"]) == 120               # 80% inliers
     for kind in ("source", "reference", "warped", "source_on_reference", "similarity"):
         r = client.get(f"/api/results/{done['result_id']}/image/{kind}.png")

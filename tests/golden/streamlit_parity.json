@@ -1,0 +1,170 @@
+{
+  "source": "Outputs of the retired Streamlit dashboard (app.py @ c2da0a7) on the inputs used by tests/test_service.py",
+  "prep_upload": [
+    {
+      "shape": [
+        300,
+        400
+      ],
+      "dtype": "uint8",
+      "sha256": "5dd91f984bf13182285da24f7df71752378d2afd534af5ce80be667c6376c21d",
+      "warnings": []
+    },
+    {
+      "shape": [
+        300,
+        400,
+        3
+      ],
+      "dtype": "uint8",
+      "sha256": "26dd55ac6b0e72918767fb0b935c548207b6495208a680b29b1a92f38328579c",
+      "warnings": []
+    },
+    {
+      "shape": [
+        300,
+        400
+      ],
+      "dtype": "uint8",
+      "sha256": "3bd06fc057b01d5c0e8a8f1214c28f76865b07fb26d3055ff373621f8246ca51",
+      "warnings": []
+    },
+    {
+      "shape": [
+        2048,
+        1024
+      ],
+      "dtype": "uint8",
+      "sha256": "01011728e285823566e60f919e1da399454cc0df45c814ee4b6a0c9405f312fe",
+      "warnings": [
+        "Source auto-resized from 1300×2600 to 1024×2048 for faster processing."
+      ]
+    },
+    {
+      "shape": [
+        400,
+        400
+      ],
+      "dtype": "uint8",
+      "sha256": "627c50b9cb05f4086c8756bafb66c10481dccb52cfbebe665b5bb873c29e236c",
+      "warnings": [
+        "Source is very dark (mean brightness < 15/255) — feature matching may struggle."
+      ]
+    },
+    {
+      "shape": [
+        400,
+        400
+      ],
+      "dtype": "uint8",
+      "sha256": "9599e858abf1fc8b85809a4f69f0f8931634afddd17463d7cba3081140b3a988",
+      "warnings": [
+        "Source is very dark (mean brightness < 15/255) — feature matching may struggle."
+      ]
+    }
+  ],
+  "prep_upload_small_message": "Reference is too small (400×150). Please upload at least 200 px on the shortest side.",
+  "ground_truth_error": [
+    10.908817225807047,
+    18.06431135395631
+  ],
+  "attach_ground_truth_report": {
+    "gt_rmse": 643.3368634542181,
+    "gt_max": 1043.5137827781675
+  },
+  "effective_settings": [
+    {
+      "gsd": null,
+      "settings": {
+        "clahe_clip": 3.0,
+        "ransac_thresh": 3.0,
+        "enable_mc_dropout": false,
+        "enable_hierarchical": false,
+        "enable_dense_fallback": true
+      },
+      "ratio": null
+    },
+    {
+      "gsd": {
+        "source_gsd": 1.0,
+        "reference_gsd": 1.2
+      },
+      "settings": {
+        "clahe_clip": 3.0,
+        "ransac_thresh": 3.0,
+        "enable_mc_dropout": false,
+        "enable_hierarchical": false,
+        "enable_dense_fallback": true
+      },
+      "ratio": 1.2
+    },
+    {
+      "gsd": {
+        "source_gsd": 1.0,
+        "reference_gsd": 1.45
+      },
+      "settings": {
+        "clahe_clip": 3.0,
+        "ransac_thresh": 3.0,
+        "enable_mc_dropout": false,
+        "enable_hierarchical": false,
+        "enable_dense_fallback": true
+      },
+      "ratio": 1.45
+    },
+    {
+      "gsd": {
+        "source_gsd": 1.0,
+        "reference_gsd": 4.0
+      },
+      "settings": {
+        "clahe_clip": 3.0,
+        "ransac_thresh": 3.0,
+        "enable_mc_dropout": false,
+        "enable_hierarchical": true,
+        "enable_dense_fallback": true
+      },
+      "ratio": 4.0
+    },
+    {
+      "gsd": {
+        "source_gsd": 4.0,
+        "reference_gsd": 1.0
+      },
+      "settings": {
+        "clahe_clip": 3.0,
+        "ransac_thresh": 3.0,
+        "enable_mc_dropout": false,
+        "enable_hierarchical": true,
+        "enable_dense_fallback": true
+      },
+      "ratio": 0.25
+    }
+  ],
+  "rmse_tier": {
+    "0.2": [
+      "Sub-pixel ✓",
+      "normal",
+      "sub-pixel"
+    ],
+    "0.7": [
+      "Pixel-accurate",
+      "off",
+      "pixel-accurate"
+    ],
+    "1.4": [
+      "Above 1 px",
+      "inverse",
+      "above 1 px"
+    ]
+  },
+  "similarity_heatmap": {
+    "shape": [
+      96,
+      128,
+      3
+    ],
+    "dtype": "float64",
+    "sha256": "7cb8398b0350e1b3dbe459c9c7d8ae20b0dca44f35f0fffdf1d0f7936776e27e"
+  }
+}

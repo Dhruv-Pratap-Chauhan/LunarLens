@@ -201,7 +201,7 @@ lightglue @ git+https://github.com/cvg/LightGlue.git@eb42fee2d71449efb0aa5c10549
 2. Accept numpy/torch arrays + config dict, return result dict
 3. Wire into `LunarRegistrationPipeline.run()` in `pipeline.py`
 4. Add metrics to `evaluation.py` if measurable
-5. Update `app.py` to expose parameters in sidebar + display results in tabs
+5. Expose parameters through `src/service.py` + `server/app.py`, then in the settings rail and report tabs under `web/js/`
 6. Use `from __future__ import annotations` for modern typing
 
 ## Testing

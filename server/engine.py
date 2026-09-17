@@ -149,7 +149,7 @@ class Engine:
             try:
                 rid, summary = self.run_pair(job, load_image(s["path"]), ref_img, name, settings,
                                              gt=s["gt"], grid=m2["grid"], emit_done=False)
-            except Exception as e:  # noqa: BLE001 — Streamlit stops the run here too
+            except Exception as e:  # noqa: BLE001 — one failed sensor stops the fusion run
                 job.emit("failed", message=f"{name} registration failed: {type(e).__name__}: {e}.",
                          hint=service.FAILURE_HINT)
                 return
@@ -176,7 +176,7 @@ def _geotiff_info(grid: dict | None, results: dict) -> dict | None:
 
 
 def _drawn_matches(results: dict) -> dict:
-    """The correspondences Streamlit draws: up to 150, 80% of them inliers."""
+    """Correspondences to draw: up to 150, 80% of them inliers."""
     mr = results.get("match_result") or {}
     sk = np.asarray(mr.get("source_keypoints", np.empty((0, 2))), dtype=np.float64).reshape(-1, 2)
     rk = np.asarray(mr.get("reference_keypoints", np.empty((0, 2))), dtype=np.float64).reshape(-1, 2)

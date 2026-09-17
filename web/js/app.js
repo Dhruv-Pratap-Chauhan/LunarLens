@@ -1,4 +1,4 @@
-// Workspaces: the web counterpart of the Streamlit dashboard (app.py).
+// Workspaces: quick demo, multi-sensor fusion and register-any-pair.
 // Quick demo, multi-sensor fusion and register-any-pair, with the same settings,
 // the same messages and the same evaluation report.
 

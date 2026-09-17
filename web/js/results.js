@@ -1,6 +1,6 @@
-// The evaluation report shared by every workspace — the web counterpart of
-// app.py's render_results(). Server-side images and numbers; overlays,
-// before/after and correspondences are composed here from the same pixels.
+// The evaluation report shared by every workspace. Server-side images and
+// numbers; overlays, before/after and correspondences are composed here from
+// the same pixels.
 
 import { h, mount, rich, fx, finite, note, table, loadImage, pixels } from "./ui.js";
 

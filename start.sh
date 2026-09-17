@@ -1,37 +1,53 @@
 #!/bin/bash
-# LunarLens — local launch script for macOS.
+# LunarLens — launch the app (macOS / Linux).
 #
-# Runs the app entirely on this machine: your own GPU/MPS acceleration
-# (5-10x faster than the CPU-only VPS), and the real Chandrayaan-2 OHRC data
-# in data/real/isro/ (never deployed publicly — see docs/DATA.md).
+# Serves the cinematic site and its API from one local process:
+#   http://localhost:8000/      landing page
+#   http://localhost:8000/app   workspaces (quick demo, fusion, register any pair)
 #
 # Usage:
 #   ./start.sh            launch (or reopen the browser if already running)
-#   ./start.sh --fresh     stop any running instance first, then launch clean
+#   ./start.sh --fresh    stop any running instance first, then launch clean
 
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-PORT=8501
+PORT="${LUNARLENS_WEB_PORT:-8000}"
 URL="http://localhost:${PORT}"
 
 echo "LunarLens — local launch"
-echo "========================="
+echo "========================"
+
+open_browser() {
+    if command -v open >/dev/null 2>&1; then
+        open "$1" 2>/dev/null || true
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$1" >/dev/null 2>&1 || true
+    fi
+}
+
+port_busy() {
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -ti ":${PORT}" -sTCP:LISTEN >/dev/null 2>&1
+    else
+        (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null
+    fi
+}
 
 # ── Fresh restart: stop whatever's already on the port ─────────────────────
 if [[ "$1" == "--fresh" || "$1" == "-f" ]]; then
-    if lsof -ti ":${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
+    if command -v lsof >/dev/null 2>&1 && port_busy; then
         echo "Stopping the existing instance on port ${PORT}..."
         lsof -ti ":${PORT}" -sTCP:LISTEN | xargs kill 2>/dev/null || true
         sleep 1
     fi
 fi
 
-# ── Already running? Don't crash into a port conflict mid-demo ─────────────
-if lsof -i ":${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "LunarLens is already running at ${URL}"
+# ── Already running? Reopen instead of failing on the port ─────────────────
+if port_busy; then
+    echo "Something is already listening on ${URL} — opening it."
     echo "(Run './start.sh --fresh' to restart it cleanly instead.)"
-    open "${URL}" 2>/dev/null || true
+    open_browser "${URL}"
     exit 0
 fi
 
@@ -46,18 +62,35 @@ if [ ! -d "venv" ]; then
     exit 1
 fi
 
-if [ ! -f "venv/bin/streamlit" ]; then
+if [ ! -f "venv/bin/uvicorn" ]; then
     echo ""
-    echo "venv exists but Streamlit isn't installed in it. Run:"
+    echo "venv exists but the web server isn't installed in it. Run:"
     echo "  source venv/bin/activate && pip install -r requirements.txt"
     exit 1
 fi
 
-echo "Real Chandrayaan-2 data: $([ -d data/real/isro ] && echo 'found' || echo 'none — Mode 1 will use the public NASA/JAXA stand-in')"
+if [ ! -f "web/vendor/three.module.min.js" ] || [ ! -f "web/assets/lunar/moon_wac_2048.jpg" ]; then
+    echo ""
+    echo "Site assets are missing. Rebuild them (needs internet once):"
+    echo "  source venv/bin/activate && python tools/build_web_assets.py"
+    exit 1
+fi
+
 echo ""
-echo "Launching — first run warms the model cache (~15-30s.) The browser"
-echo "opens automatically once ready. Press Ctrl+C here to stop."
+echo "Launching on ${URL} — the page opens now and shows 'Engine starting'"
+echo "while the models load (~15-30 s on first run). Press Ctrl+C to stop."
 echo ""
 
+# Open the browser once the server answers, without blocking the server itself.
+(
+    for _ in $(seq 1 60); do
+        if curl -fs "${URL}/api/health" >/dev/null 2>&1; then
+            open_browser "${URL}"
+            exit 0
+        fi
+        sleep 0.5
+    done
+) &
+
 source venv/bin/activate
-exec streamlit run app.py --server.port="${PORT}"
+exec uvicorn server.main:app --host 127.0.0.1 --port "${PORT}"

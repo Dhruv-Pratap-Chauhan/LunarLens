@@ -11,7 +11,7 @@ REM   start.bat --fresh    stop anything on the port first, then launch
 
 setlocal
 cd /d "%~dp0"
-set PORT=8501
+set PORT=8000
 set URL=http://localhost:%PORT%
 
 echo LunarLens - Windows launch
@@ -102,7 +102,7 @@ if errorlevel 1 (
 
 REM -- Everything else -------------------------------------------------------
 REM The pinned LightGlue commit is fetched from GitHub, so git must be on PATH.
-venv\Scripts\python.exe -c "import streamlit" >nul 2>&1
+venv\Scripts\python.exe -c "import uvicorn, fastapi" >nul 2>&1
 if errorlevel 1 (
     echo Installing dependencies from requirements.txt...
     where git >nul 2>&1
@@ -141,12 +141,14 @@ venv\Scripts\python.exe -c "from src.config import DEVICE, MODEL_SIZE; print(f'E
 if exist "data\real\isro" (
     echo Real Chandrayaan-2 data: found
 ) else (
-    echo Real Chandrayaan-2 data: none - Mode 1 will use the public NASA/JAXA stand-in
+    echo Real Chandrayaan-2 data: none - the quick demo uses the public NASA/JAXA stand-in
 )
 echo.
-echo Launching. The browser opens automatically once ready.
+echo Launching on %URL% - the page shows "Engine starting" while models load.
 echo Press Ctrl+C here to stop.
 echo.
 
-venv\Scripts\python.exe -m streamlit run app.py --server.port=%PORT%
+REM Open the browser a few seconds after the server starts, without blocking it.
+start "" /b cmd /c "timeout /t 4 /nobreak >nul & start "" %URL%"
+venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port %PORT%
 endlocal

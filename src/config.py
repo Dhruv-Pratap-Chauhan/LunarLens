@@ -59,7 +59,7 @@ MODELS = {
     "light": {
         # Prototype profile, sized for 8GB unified memory (M1/M2 base, CPU-only
         # VPS). Larger DINOv2 variants and dense matchers (LoFTR/RoMa) do not
-        # fit alongside Streamlit + browser on 8GB and will swap during MC
+        # fit alongside the web server + browser on 8GB and will swap during MC
         # dropout -- see docs/ROADMAP.md for the upgrade path when a GPU host
         # is available.
         "dinov2_variant": "dinov2_vits14",         # 85MB

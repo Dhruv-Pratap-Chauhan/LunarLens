@@ -1,0 +1,25 @@
+# LunarLens web app: FastAPI site + API and the registration engine.
+# Installed by deploy.sh to /etc/systemd/system/lunarlens.service.
+[Unit]
+Description=LunarLens web app (FastAPI + registration engine)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/lunarlens
+Environment=PYTHONUNBUFFERED=1
+# The host is shared with other services: cap the threads PyTorch, OpenCV and
+# BLAS may use, and the CPU and memory the unit may take.
+Environment=OMP_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+ExecStart=/home/ubuntu/lunarlens/venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8050 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+Nice=5
+CPUQuota=200%
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target

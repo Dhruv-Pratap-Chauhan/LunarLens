@@ -9,8 +9,6 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Streamlit local config with credentials
-.streamlit/secrets.toml
 
 # OS files
 .DS_Store

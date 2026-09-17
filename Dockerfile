@@ -17,8 +17,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy source code
 COPY . .
 
-# Expose Streamlit port
-EXPOSE 8501
-
-# Run Streamlit
-CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+# Web app: FastAPI serves the site and the API. Inside a container it must
+# listen on all interfaces; publish the port deliberately (-p 127.0.0.1:8000:8000).
+EXPOSE 8000
+CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000"]

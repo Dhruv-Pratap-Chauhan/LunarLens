@@ -1,12 +1,27 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+import os
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from src import service
+
+# The web service was first written as a copy of the Streamlit dashboard's
+# helpers, and tested against them. The dashboard has been retired; its outputs
+# on these exact inputs are recorded here so the behaviour stays pinned.
+GOLDEN = json.load(open(os.path.join(os.path.dirname(__file__), "golden", "streamlit_parity.json")))
+
+
+def _digest(a: np.ndarray) -> dict:
+    a = np.ascontiguousarray(a)
+    if a.dtype.kind == "f":
+        a = np.round(a.astype(np.float64), 6)
+    return {"shape": list(a.shape), "dtype": str(a.dtype), "sha256": hashlib.sha256(a.tobytes()).hexdigest()}
 
 
 def _png(arr: np.ndarray) -> bytes:
@@ -17,7 +32,7 @@ def _png(arr: np.ndarray) -> bytes:
 
 # ── upload validation ───────────────────────────────────────────────────────
 
-def test_prep_upload_matches_streamlit_on_every_branch(app_helpers):
+def test_prep_upload_matches_the_recorded_behaviour_on_every_branch():
     rng = np.random.default_rng(0)
     cases = [
         rng.integers(0, 255, (300, 400), dtype=np.uint8),                # plain gray
@@ -27,21 +42,17 @@ def test_prep_upload_matches_streamlit_on_every_branch(app_helpers):
         np.full((400, 400), 5, dtype=np.uint8),                          # very dark
         np.full((400, 400), 12, dtype=np.uint8),                         # dark, near the threshold
     ]
-    for arr in cases:
-        ours, w_ours = service.prep_upload(arr.copy(), label="Source")
-        theirs, w_theirs = app_helpers["prep_upload"](arr.copy(), label="Source")
-        assert ours.dtype == theirs.dtype and ours.shape == theirs.shape
-        assert np.array_equal(ours, theirs)
-        assert w_ours == w_theirs
+    assert len(cases) == len(GOLDEN["prep_upload"])
+    for arr, expected in zip(cases, GOLDEN["prep_upload"]):
+        ours, warnings = service.prep_upload(arr.copy(), label="Source")
+        assert {**_digest(ours), "warnings": warnings} == expected
 
 
-def test_prep_upload_rejects_small_images_with_streamlits_message(app_helpers):
+def test_prep_upload_rejects_small_images_with_the_recorded_message():
     small = np.zeros((150, 400), dtype=np.uint8)
     with pytest.raises(ValueError) as ours:
         service.prep_upload(small, label="Reference")
-    with pytest.raises(ValueError) as theirs:
-        app_helpers["prep_upload"](small, label="Reference")
-    assert str(ours.value) == str(theirs.value)
+    assert str(ours.value) == GOLDEN["prep_upload_small_message"]
 
 
 def test_decode_upload_turns_a_decompression_bomb_into_a_readable_error(monkeypatch):
@@ -64,22 +75,22 @@ def test_aspect_warning_fires_only_past_a_factor_of_two():
 
 # ── ground truth ────────────────────────────────────────────────────────────
 
-def test_ground_truth_error_matches_streamlit(app_helpers):
+def test_ground_truth_error_matches_the_recorded_values():
     H1 = np.array([[1.01, 0.02, 3.0], [-0.01, 0.99, -2.0], [1e-5, 0, 1.0]])
     H2 = np.array([[1.0, 0.0, 2.5], [0.0, 1.0, -1.5], [0, 0, 1.0]])
-    assert service.ground_truth_error(H1, H2, (512, 640)) == \
-        app_helpers["ground_truth_error"](H1, H2, (512, 640))
+    assert list(map(float, service.ground_truth_error(H1, H2, (512, 640)))) == \
+        pytest.approx(GOLDEN["ground_truth_error"], rel=1e-12)
 
 
-def test_attach_ground_truth_rebases_into_the_working_frame(app_helpers):
+def test_attach_ground_truth_rebases_into_the_working_frame():
     H = np.array([[0.9, 0.1, 12.0], [-0.1, 0.9, 7.0], [0, 0, 1.0]])
     gt = {"H": H, "src_size": (2000, 1500), "ref_size": (1000, 1000)}
     def results():
         return {"homography": H, "source_raw": np.zeros((768, 1024)),
                 "reference_raw": np.zeros((1024, 1024)), "report": {}}
     ours = service.attach_ground_truth(results(), gt)["report"]
-    theirs = app_helpers["attach_ground_truth"](results(), gt)["report"]
-    assert ours == theirs and "gt_rmse" in ours
+    assert "gt_rmse" in ours
+    assert {k: float(v) for k, v in ours.items()} == pytest.approx(GOLDEN["attach_ground_truth_report"], rel=1e-12)
 
 
 def test_attach_ground_truth_is_a_no_op_without_a_transform():
@@ -107,23 +118,17 @@ def test_normalise_settings_snaps_to_the_slider_grid_and_rejects_nonsense():
         service.normalise_settings({"clahe_clip": "lots"}, device="cpu")
 
 
-@pytest.mark.parametrize("gsd", [None, {"source_gsd": 1.0, "reference_gsd": 1.2},
-                                 {"source_gsd": 1.0, "reference_gsd": 1.45},
-                                 {"source_gsd": 1.0, "reference_gsd": 4.0},
-                                 {"source_gsd": 4.0, "reference_gsd": 1.0}])
-def test_effective_settings_matches_streamlits_scale_bridge_rule(app_helpers, gsd):
+@pytest.mark.parametrize("case", GOLDEN["effective_settings"], ids=lambda c: str(c["gsd"]))
+def test_effective_settings_keeps_the_scale_bridge_rule(case):
     base = service.default_settings("cpu")
-    theirs_fn = app_helpers["effective_settings"]
-    theirs_fn.__globals__["current_settings"] = lambda: dict(base)
-    theirs, t_ratio = theirs_fn(gsd)
-    ours, o_ratio, auto = service.effective_settings(dict(base), gsd)
-    assert (ours, o_ratio) == (theirs, t_ratio)
-    assert auto == (theirs["enable_hierarchical"] and not base["enable_hierarchical"])
+    ours, ratio, auto = service.effective_settings(dict(base), case["gsd"])
+    assert (ours, ratio) == (case["settings"], case["ratio"])
+    assert auto == (case["settings"]["enable_hierarchical"] and not base["enable_hierarchical"])
 
 
 @pytest.mark.parametrize("rmse", [0.2, 0.7, 1.4])
-def test_rmse_tier_matches_streamlit(app_helpers, rmse):
-    label, _, tier = app_helpers["rmse_tier"](rmse)
+def test_rmse_tier_matches_the_recorded_tiers(rmse):
+    label, _, tier = GOLDEN["rmse_tier"][str(rmse)]
     assert service.rmse_tier(rmse) == {"label": label.replace(" ✓", ""), "tier": tier}
 
 
@@ -140,12 +145,11 @@ def test_margin_advisory_reproduces_the_measured_thresholds(margin, expect_warn,
 
 # ── visuals ─────────────────────────────────────────────────────────────────
 
-def test_similarity_heatmap_matches_streamlit(app_helpers):
+def test_similarity_heatmap_matches_the_recorded_output():
     rng = np.random.default_rng(1)
     sim = rng.random((16, 16)).astype(np.float32)
     base = rng.random((96, 128)).astype(np.float32)
-    assert np.allclose(service.similarity_heatmap(sim, base),
-                       app_helpers["similarity_heatmap"](sim, base))
+    assert _digest(service.similarity_heatmap(sim, base)) == GOLDEN["similarity_heatmap"]
 
 
 def test_web_heatmap_ramp_runs_grey_to_amber_without_purple():

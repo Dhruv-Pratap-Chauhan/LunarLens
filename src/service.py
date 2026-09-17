@@ -1,16 +1,13 @@
 """
 Engine service layer — the registration workflow without a user interface.
 
-The Streamlit dashboard (app.py) grew its workflow logic inline: upload
-validation, ground-truth scoring, the scale-bridge rule, basemap fetching for
-local products, GeoTIFF export. The web frontend needs exactly the same
-behaviour, so it lives here as plain functions with no web-framework imports,
-and server/ is a thin HTTP layer over it.
+Upload validation, ground-truth scoring, the scale-bridge rule, basemap
+fetching for local products and GeoTIFF export live here as plain functions
+with no web-framework imports; server/ is a thin HTTP layer over them.
 
-app.py keeps its own copies on purpose — it is not modified — and
-tests/test_service.py runs both implementations on identical inputs, so a
-change to one that is not made to the other fails the suite instead of
-drifting silently.
+This logic was first written inside the retired Streamlit dashboard.
+tests/test_service.py pins it to that dashboard's recorded outputs
+(tests/golden/streamlit_parity.json), so behaviour cannot drift unnoticed.
 """
 
 from __future__ import annotations
@@ -29,11 +26,11 @@ MIN_UPLOAD_DIM = 200
 MAX_UPLOAD_DIM = 2048
 MAX_UPLOAD_PIXELS = 60_000_000
 
-# Streamlit's FAILURE_HINT, without the markdown emphasis.
+# Shown with every failed run.
 FAILURE_HINT = ("Try: (1) enable Hierarchical coarse-to-fine, (2) raise CLAHE to 5.0 or "
                 "more, (3) check both images cover the same lunar region.")
 
-# Slider ranges exactly as the Streamlit sidebar defines them.
+# Slider ranges for the settings rail.
 SETTING_RANGES = {
     "clahe_clip": {"min": 1.0, "max": 6.0, "step": 0.5, "default": 3.0},
     "ransac_thresh": {"min": 0.5, "max": 8.0, "step": 0.5, "default": 3.0},
@@ -79,8 +76,8 @@ def _as_bool(v: Any) -> bool:
 
 def normalise_settings(raw: dict | None, device: str) -> dict:
     """
-    Settings from a client, clamped and snapped to the sidebar's slider grid so
-    the web frontend can never run a configuration Streamlit could not.
+    Settings from a client, clamped and snapped to the slider grid so a client
+    can never run a configuration the interface does not offer.
     """
     out = default_settings(device)
     raw = raw or {}
@@ -106,7 +103,7 @@ def normalise_settings(raw: dict | None, device: str) -> dict:
 def effective_settings(settings: dict, gsd: dict | None) -> tuple[dict, float | None, bool]:
     """
     Settings with the scale bridge switched on when the dataset itself declares
-    a resolution gap (ratio beyond 1.5x either way), as Streamlit does.
+    a resolution gap (ratio beyond 1.5x either way).
 
     Returns (settings, ratio, auto_enabled) — auto_enabled is True only when the
     rule turned the bridge on, so the interface can say it did.
@@ -453,7 +450,7 @@ def serialise_report(results: dict, device: str, extras: dict | None = None) -> 
 
 
 def report_download(results: dict) -> dict:
-    """The JSON report download, with the same content Streamlit exports."""
+    """The JSON report download: every metric, the homography and any coarse-to-fine stages."""
     report = results.get("report") or {}
     stages = report.get("hierarchical_stages") or []
     export = {k: v for k, v in report.items() if k != "hierarchical_stages"}

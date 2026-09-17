@@ -364,7 +364,7 @@ def build(force: bool = False, verbose: bool = True) -> dict | None:
     datasets, files = [], []
 
     # The actual task: each payload registered onto an independent reference
-    # basemap. Tried first and preferred for anything UI-facing (see app.py) --
+    # basemap. Tried first and preferred for anything UI-facing --
     # a self-consistency pair is a benchmark, not a demonstration of alignment.
     for payload in ("OHRC", "TMC-2", "IIRS"):
         if payload not in products:
