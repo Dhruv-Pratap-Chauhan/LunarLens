@@ -3,6 +3,7 @@
 // the same pixels.
 
 import { h, mount, rich, fx, finite, note, table, loadImage, pixels, countUp } from "./ui.js";
+import { mountResults3D } from "./results3d.js";
 
 const GRID_RAMP = ["#1a1a1a", "#3a3530", "#6b5634", "#a47a3d", "#d9a44a"];
 
@@ -95,7 +96,11 @@ export function renderResults(summary, ctx) {
   }
 
   // Tabs.
+  // The 3D view is rebuilt each time it is shown, so its WebGL context is only
+  // held while it is on screen.
+  const webgl = (() => { try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; } })();
   const tabs = [
+    ...(webgl && (summary.matches?.source || []).length ? [["3D view", () => view3d(summary), true]] : []),
     ["Correspondences", () => correspondences(summary)],
     ["Before / After", () => beforeAfter(summary)],
     ["Overlay", () => overlay(summary)],
@@ -112,7 +117,7 @@ export function renderResults(summary, ctx) {
       b.setAttribute("aria-selected", String(k === i));
       b.tabIndex = k === i ? 0 : -1;
     });
-    if (!built.has(i)) built.set(i, tabs[i][1]());
+    if (!built.has(i) || tabs[i][2]) built.set(i, tabs[i][1]());
     mount(panel, built.get(i));
     panel.setAttribute("aria-label", tabs[i][0]);
   };
@@ -132,6 +137,17 @@ export function renderResults(summary, ctx) {
 
   root.append(head, stale, notes, headline, metrics, after, downloads, tabBar, panel);
   return root;
+}
+
+// ── 3D view ─────────────────────────────────────────────────────────────────
+
+function view3d(s) {
+  const wrap = h("div", { class: "view" },
+    h("h3", {}, s.ok ? "Registered layer settling onto the reference" : "Source layer over the reference"),
+    h("p", { class: "caption" }, "Each arc joins where the source puts a tie-point to where the reference has it. " +
+      "Verified arcs (white) shrink to nothing as the registered layer lands; rejected ones (red) stay long."));
+  mountResults3D(wrap, s);
+  return wrap;
 }
 
 // ── correspondences ─────────────────────────────────────────────────────────
