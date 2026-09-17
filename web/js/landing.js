@@ -10,6 +10,7 @@ const menu = document.getElementById("menu");
 const canvas = document.querySelector(".plate-canvas");
 const chapters = [...document.querySelectorAll(".chapter")];
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+root.classList.add("js");     // gates the hidden starting states in CSS
 
 // ── menu ──────────────────────────────────────────────────────────────────
 function setMenu(open) {
@@ -73,6 +74,85 @@ function progress() {
   return 7;
 }
 
+// ── chapter copy, line by line ────────────────────────────────────────────
+// Headings and paragraphs are split into their rendered lines (again whenever
+// the layout changes). As a chapter enters, the index label, each line and the
+// actions rise out of their own masks one after another, driven by scroll.
+const copies = chapters.map((el) => {
+  const copy = el.querySelector(".chapter-copy");
+  const texts = [...copy.querySelectorAll("h2, p:not(.chapter-index)")];
+  texts.forEach((t) => { t.dataset.text = t.textContent.replace(/\s+/g, " ").trim(); });
+  return { el, copy, texts, items: [], last: [] };
+});
+
+function splitLines(el) {
+  const words = el.dataset.text.split(" ");
+  el.textContent = "";
+  const spans = words.map((w, i) => {
+    const span = document.createElement("span");
+    span.textContent = i < words.length - 1 ? `${w} ` : w;
+    el.append(span);
+    return span;
+  });
+  const lines = [];
+  let top = null;
+  for (const span of spans) {
+    if (span.offsetTop !== top) { lines.push(""); top = span.offsetTop; }
+    lines[lines.length - 1] += span.textContent;
+  }
+  el.textContent = "";
+  return lines.map((text) => {
+    const line = document.createElement("span");
+    line.className = "cline";
+    const inner = document.createElement("span");
+    inner.className = "cline-inner";
+    inner.textContent = text;
+    line.append(inner);
+    el.append(line);
+    return line;
+  });
+}
+
+function splitAll() {
+  for (const c of copies) {
+    const label = c.copy.querySelector(".chapter-index");
+    const actions = c.copy.querySelector(".actions");
+    c.items = [label, ...c.texts.flatMap(splitLines), actions].filter(Boolean);
+    c.items.forEach((item) => { if (!item.classList.contains("cline")) item.classList.add("reveal"); });
+    c.last = [];
+  }
+}
+
+// ── chapter index on the right edge ───────────────────────────────────────
+const rail = document.createElement("nav");
+rail.className = "story-rail";
+rail.setAttribute("aria-label", "Chapters");
+const ticks = chapters.map((ch, i) => {
+  const title = ch.querySelector("h2").dataset.text;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "rail-tick";
+  btn.setAttribute("aria-label", `Chapter ${i + 1}: ${title}`);
+  const name = document.createElement("span");
+  name.className = "rail-title";
+  name.textContent = title;
+  const num = document.createElement("span");
+  num.className = "rail-num";
+  num.textContent = String(i + 1).padStart(3, "0");
+  const line = document.createElement("i");
+  btn.append(name, num, line);
+  btn.addEventListener("click", () => {
+    measure();
+    const { top, span } = layout.spans[i];
+    window.scrollTo({ top: top + span * 0.4, behavior: reduce.matches ? "auto" : "smooth" });
+  });
+  rail.append(btn);
+  return btn;
+});
+document.body.append(rail);
+let activeTick = -2;
+
+// ── scroll ────────────────────────────────────────────────────────────────
 let ticking = false;
 function onScroll() {
   if (ticking) return;
@@ -87,12 +167,29 @@ function onScroll() {
     body.classList.toggle("nav-condensed", p > 0.55);
     root.style.setProperty("--story", Math.min(1, Math.max(0, (p - 1) / 6)).toFixed(4));
     body.classList.toggle("at-pole", p >= 2.0);
-    // Copy for chapter k is fully visible through the middle of its span.
-    chapters.forEach((el, i) => {
+
+    const active = p >= 1 ? Math.min(chapters.length - 1, Math.floor(p - 1)) : -1;
+    if (active !== activeTick) {
+      activeTick = active;
+      ticks.forEach((t, i) => t.setAttribute("aria-current", i === active ? "step" : "false"));
+    }
+
+    copies.forEach((c, i) => {
       const t = p - (1 + i);
-      const vis = Math.min(smoothstep(-0.05, 0.22, t), 1 - smoothstep(0.78, 0.98, t));
-      const last = i === chapters.length - 1;
-      el.style.setProperty("--vis", (last ? smoothstep(-0.05, 0.22, t) : vis).toFixed(3));
+      const lastChapter = i === copies.length - 1;
+      const exit = lastChapter ? 0 : smoothstep(0.78, 0.98, t);
+      c.el.style.setProperty("--vis", (1 - exit).toFixed(3));
+      const enter = Math.min(1, Math.max(0, (t + 0.08) / 0.36));
+      const n = c.items.length;
+      c.items.forEach((item, k) => {
+        const start = (k / n) * 0.6;
+        const r = reduce.matches ? (enter > 0 ? 1 : 0) : smoothstep(start, start + 0.4, enter);
+        const v = r.toFixed(3);
+        if (c.last[k] !== v) {
+          c.last[k] = v;
+          item.style.setProperty("--r", v);
+        }
+      });
     });
   });
 }
@@ -101,10 +198,78 @@ function smoothstep(a, b, v) {
   return t * t * (3 - 2 * t);
 }
 window.addEventListener("scroll", onScroll, { passive: true });
-const remeasure = () => { measure(); onScroll(); };
-window.addEventListener("resize", remeasure);
-window.addEventListener("load", remeasure);
-document.fonts && document.fonts.ready.then(remeasure);
-remeasure();
+let resizeTimer = 0;
+const relayout = () => { splitAll(); measure(); onScroll(); };
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(relayout, 120);
+});
+window.addEventListener("load", relayout);
+document.fonts && document.fonts.ready.then(relayout);
+relayout();
 
-root.classList.add("js");
+// ── buttons and glass that answer the cursor ──────────────────────────────
+// Desktop pointers only. `translate` is used rather than `transform`, which the
+// entrance animations own.
+const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+if (finePointer.matches && !reduce.matches) {
+  const capsule = document.querySelector(".capsule");
+  const pulls = [...document.querySelectorAll(".pill")]
+    .filter((el) => !el.closest(".menu"))
+    .map((el) => ({ el, x: 0, y: 0 }));
+  let px = -1e4, py = -1e4, frame = 0;
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  const step = () => {
+    frame = 0;
+    let moving = false;
+    for (const s of pulls) {
+      const r = s.el.getBoundingClientRect();
+      const cx = r.left + r.width / 2 - s.x, cy = r.top + r.height / 2 - s.y;
+      const dx = px - cx, dy = py - cy;
+      const near = Math.abs(dx) < r.width / 2 + 36 && Math.abs(dy) < r.height / 2 + 28;
+      const tx = near ? clamp(dx * 0.22, -10, 10) : 0;
+      const ty = near ? clamp(dy * 0.3, -6, 6) : 0;
+      s.x += (tx - s.x) * 0.2;
+      s.y += (ty - s.y) * 0.2;
+      if (Math.abs(tx - s.x) > 0.05 || Math.abs(ty - s.y) > 0.05) moving = true;
+      s.el.style.translate = `${s.x.toFixed(2)}px ${s.y.toFixed(2)}px`;
+    }
+    const c = capsule.getBoundingClientRect();
+    capsule.style.setProperty("--mx", `${(px - c.left).toFixed(0)}px`);
+    capsule.style.setProperty("--my", `${(py - c.top).toFixed(0)}px`);
+    capsule.classList.toggle("is-lit", px > c.left - 60 && px < c.right + 60 && py > c.top - 50 && py < c.bottom + 50);
+    if (moving) frame = requestAnimationFrame(step);
+  };
+  window.addEventListener("pointermove", (e) => {
+    px = e.clientX;
+    py = e.clientY;
+    if (!frame) frame = requestAnimationFrame(step);
+  }, { passive: true });
+  document.addEventListener("pointerleave", () => {
+    px = py = -1e4;
+    if (!frame) frame = requestAnimationFrame(step);
+  });
+}
+
+// ── handoff to the workspace ──────────────────────────────────────────────
+// The camera pushes in, the page falls away and the globe dims to where the
+// workspace backdrop picks it up — same framing, same turn of the Moon.
+document.addEventListener("click", (e) => {
+  const link = e.target.closest('a[href^="/app"]');
+  if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  setMenu(false);
+  const href = link.getAttribute("href");
+  try {
+    sessionStorage.setItem("ll-handoff", JSON.stringify({ clock: scene ? scene.clock() : 0, at: Date.now() }));
+  } catch { /* private mode: the workspace just fades in normally */ }
+  body.classList.add("is-leaving");
+  const pushed = scene ? scene.leave(750) : new Promise((r) => setTimeout(r, reduce.matches ? 0 : 450));
+  Promise.race([pushed, new Promise((r) => setTimeout(r, 1200))]).then(() => { window.location.href = href; });
+});
+window.addEventListener("pageshow", (e) => {
+  if (!e.persisted) return;                 // back from the workspace via the bfcache
+  body.classList.remove("is-leaving");
+  scene && scene.resetLeave();
+});

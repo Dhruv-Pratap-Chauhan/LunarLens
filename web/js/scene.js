@@ -31,7 +31,7 @@ export function webglAvailable() {
   }
 }
 
-export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
+export function createScene(canvas, { mode = "story", onReady, onLock, startClock = 0 } = {}) {
   if (!webglAvailable()) return null;
 
   const story = mode === "story";
@@ -75,6 +75,30 @@ export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
   globePivot.add(globe);
   globe.visible = false;
   scene.add(globePivot);
+
+  // ── stars ────────────────────────────────────────────────────────────────
+  // Sparse, fixed-size points on a far sphere: depth for the black, never glow.
+  const stars = (() => {
+    let seed = 20260917;
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const N = 1400, R = 30;
+    const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      const u = rand() * 2 - 1, a = rand() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+      pos.set([Math.cos(a) * r * R, u * R, Math.sin(a) * r * R], i * 3);
+      const b = 0.25 + 0.75 * rand() ** 3;            // most faint, a few brighter
+      col.set([b * 0.92, b * 0.95, b], i * 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    const m = new THREE.PointsMaterial({ size: 1.3, sizeAttenuation: false, vertexColors: true,
+      transparent: true, opacity: story ? 0.85 : 0.5, depthWrite: false });
+    const pts = new THREE.Points(g, m);
+    pts.renderOrder = -1;
+    scene.add(pts);
+    return pts;
+  })();
 
   const ready = loadTexture("moon_wac_2048.jpg").then((t) => {
     globeMat.map = t;
@@ -279,7 +303,8 @@ export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
   // ── frame loop ───────────────────────────────────────────────────────────
   let target = 0, current = 0;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
-  let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = 0;
+  let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = startClock;
+  let leaveStart = 0, leaveDuration = 0, leaveDone = null, leaveT = 0;
   let lockAnchor = new THREE.Vector3(), lockOpacity = 0, lockKey = "";
   let dirty = true, shadowKey = "", lastRender = 0, frameEma = 16.7, sinceResolutionChange = 0, poleSeen = false, renderedLast = false;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -327,6 +352,10 @@ export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
     globeMat.opacity = story ? 1 - smooth(1.9, 2.2, p) : 0.55;
     globe.visible = !!globeMat.map && globeMat.opacity > 0.01;
     if (globe.visible && !still) dirty = true;          // it turns
+
+    // Stars drift with scroll and pointer, and recede once we are on the surface.
+    stars.rotation.y = p * 0.035 + pointer.sx * 0.012;
+    stars.rotation.x = -pointer.sy * 0.008;
 
     const globeCam = new THREE.Vector3(0, 0, lerp(wide ? 4.4 : 5.6, wide ? 3.5 : 4.6, turn));
     const globeLook = new THREE.Vector3(wide ? lerp(0.25, 0.3, turn) : 0, wide ? 0 : -0.2, 0);
@@ -415,8 +444,19 @@ export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
       camLook.copy(globeLook);
     }
 
+    stars.material.opacity = (story ? 0.85 : 0.5) * lerp(1, 0.3, terrainBlend);
+
     const par = still ? 0 : (story ? lerp(0.08, 0.025, terrainBlend) : 0.05);
     camera.position.set(camPos.x + pointer.sx * par, camPos.y - pointer.sy * par * 0.7, camPos.z);
+
+    // Handoff to the workspace: ease the camera toward what it is looking at.
+    if (leaveDuration) {
+      leaveT = clamp01((performance.now() - leaveStart) / leaveDuration);
+      const e = leaveT * leaveT * (3 - 2 * leaveT);
+      camera.position.lerp(camLook, 0.1 * e);
+      dirty = true;
+      if (leaveT >= 1 && leaveDone) { leaveDone(); leaveDone = null; }
+    }
     camera.lookAt(camLook);
 
     if (onLock) {
@@ -494,6 +534,17 @@ export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
   return {
     ready,
     setProgress(p) { target = Math.max(0, Math.min(7, p)); },
+    /** Globe rotation clock, so the next page can continue the same turn. */
+    clock: () => clock,
+    /** Push the camera in over `ms`; resolves when done (immediately if reduced motion). */
+    /** Undo a handoff push, for a page restored from the back-forward cache. */
+    resetLeave() { leaveDuration = 0; leaveDone = null; dirty = true; },
+    leave(ms = 700) {
+      if (reduce.matches) return Promise.resolve();
+      leaveStart = performance.now();
+      leaveDuration = ms;
+      return new Promise((resolve) => { leaveDone = resolve; });
+    },
     dispose() {
       running = false;
       cancelAnimationFrame(raf);

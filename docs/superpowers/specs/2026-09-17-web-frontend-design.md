@@ -208,3 +208,24 @@ editorial horizon, instrument HUD): **A with C's bottom readout**.
 - Portrait: capsule collapses to mark + wordmark with the burger menu;
   readout stacks to one column (three across from 600 px).
 - Scroll chapters, footer and workspaces are unchanged in this revision.
+
+## Revision — landing motion (2026-09-17)
+
+Desktop-first; phones and tablets keep working but get no special design.
+
+- Pinned capsule that condenses after the hero, with a story-progress hairline.
+- Headline lines rise out of masks, then one highlight sweeps the silver text.
+- Final chapter: reticle brackets close on the strip with an overshoot; a
+  LOCKED tag follows the projected corner.
+- Chapter index (001–006) on the right edge: active tick lights, hover shows
+  the chapter title, click scrolls to it. Hidden in portrait.
+- Chapter copy enters line by line (rendered lines, re-split on resize),
+  scroll-linked; exit fades the whole block.
+- Fine pointers only: white pills lean toward the cursor (CSS `translate`, so
+  entrance animations keep `transform`); a sheen follows the pointer on the
+  capsule.
+- Handoff to /app: camera pushes in, content falls away, the globe dims under
+  the workspace gradient; /app continues the globe's rotation from the value
+  passed in sessionStorage and skips the slow fade-in.
+- Sparse fixed-size starfield in both scenes, drifting with scroll and pointer,
+  dimmed on the terrain.

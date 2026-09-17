@@ -17,8 +17,21 @@ const settingsListeners = new Set();
 
 // ── backdrop ────────────────────────────────────────────────────────────────
 const backdrop = document.querySelector(".backdrop-canvas");
+// Arriving from the landing page: pick up the globe at the same turn and skip
+// the slow fade-in, so the two pages read as one continuous scene.
+let handoff = null;
+try {
+  handoff = JSON.parse(sessionStorage.getItem("ll-handoff") || "null");
+  sessionStorage.removeItem("ll-handoff");
+} catch { /* storage unavailable */ }
+if (handoff && Date.now() - handoff.at > 5000) handoff = null;
+if (handoff) document.body.classList.add("handoff");
 if (webglAvailable() && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  createScene(backdrop, { mode: "backdrop", onReady: () => backdrop.classList.add("is-ready") });
+  createScene(backdrop, {
+    mode: "backdrop",
+    startClock: handoff ? handoff.clock + (Date.now() - handoff.at) / 1000 : 0,
+    onReady: () => backdrop.classList.add("is-ready"),
+  });
 } else {
   document.body.classList.add("no-webgl");
 }

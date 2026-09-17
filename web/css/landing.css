@@ -44,6 +44,49 @@
 .in-story .plate::after { opacity: .35; }
 .plate::after { z-index: 1; }
 
+/* Chapter index on the right edge. */
+.story-rail {
+  position: fixed; z-index: 9; right: calc(34 * var(--u)); top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: flex-end; gap: calc(6 * var(--u));
+  opacity: 0; visibility: hidden; transition: opacity .6s var(--ease), visibility .6s;
+}
+.in-story .story-rail { opacity: 1; visibility: visible; }
+.rail-tick {
+  display: flex; align-items: center; gap: calc(12 * var(--u));
+  padding: calc(7 * var(--u)) 0 calc(7 * var(--u)) calc(12 * var(--u));
+  background: none; border: 0; cursor: pointer; color: var(--faint);
+  font: inherit;
+}
+.rail-num { font-family: var(--mono); font-size: calc(11.5 * var(--u)); letter-spacing: .1em; transition: color .4s var(--ease); }
+.rail-tick i {
+  display: block; width: calc(14 * var(--u)); height: 1px; background: currentColor;
+  transition: width .5s var(--ease), background-color .4s var(--ease);
+}
+.rail-title {
+  font-size: calc(13.5 * var(--u)); color: var(--nav); white-space: nowrap;
+  opacity: 0; transform: translateX(calc(8 * var(--u)));
+  transition: opacity .35s var(--ease), transform .45s var(--ease);
+  pointer-events: none;
+}
+.rail-tick:hover, .rail-tick:focus-visible { color: var(--nav); }
+.rail-tick:hover .rail-title, .rail-tick:focus-visible .rail-title { opacity: 1; transform: none; }
+.rail-tick[aria-current="step"] { color: var(--ink); }
+.rail-tick[aria-current="step"] i { width: calc(30 * var(--u)); background: var(--verified); }
+
+/* Handoff to the workspace: the page falls away, the globe dims under the
+   same gradient the workspace backdrop uses. */
+.stage, .story, .credits, .story-rail { transition: opacity .55s var(--ease); }
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(to right, #050505 0%, rgba(5,5,5,.92) 38%, rgba(5,5,5,.55) 100%);
+  opacity: 0; transition: opacity .7s var(--ease);
+}
+.is-leaving::after { opacity: 1; }
+.is-leaving .stage, .is-leaving .story, .is-leaving .credits, .is-leaving .story-rail, .is-leaving .lock-label { opacity: 0 !important; }
+.is-leaving .capsule { opacity: 0 !important; transition: opacity .45s var(--ease); }  /* beats its entrance animation */
+.is-leaving .plate-canvas { opacity: .16 !important; transition: opacity .75s var(--ease); }  /* ≈ the workspace backdrop: dimmer material and light, under .38 */
+.is-leaving.at-pole .plate-canvas { opacity: 0 !important; }
+
 /* "Locked" tag that follows the reticle's corner in the final chapter. */
 .lock-label {
   position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none;
@@ -88,6 +131,14 @@
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 calc(14 * var(--u)) calc(40 * var(--u)) rgba(0,0,0,.55);
 }
 .nav-condensed .pill-nav { height: calc(38 * var(--u)); }
+
+/* Glass sheen that follows the pointer across the capsule. */
+.capsule::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(calc(160 * var(--u)) circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.13), transparent 70%);
+  opacity: 0; transition: opacity .5s var(--ease);
+}
+.capsule.is-lit::before { opacity: 1; }
 
 /* Story progress: a hairline along the capsule's lower edge, filled by scroll. */
 .story-progress {
@@ -213,9 +264,21 @@
 }
 .chapter-copy {
   width: min(calc(560 * var(--h)), 42vw);
-  opacity: var(--vis, 0);
-  transform: translateY(calc((1 - var(--vis, 0)) * 24px));
+  /* --vis is the exit: the block lifts and fades as its chapter scrolls away. */
+  opacity: var(--vis, 1);
+  transform: translateY(calc((1 - var(--vis, 1)) * -18px));
   will-change: opacity, transform;
+}
+/* Entry is per line (--r, 0..1, set by scroll): each rises out of its own mask. */
+.cline { display: block; overflow: hidden; padding-bottom: .12em; margin-bottom: -.12em; }
+.cline-inner { display: block; }
+.js .cline-inner {
+  transform: translateY(calc((1 - var(--r, 0)) * 110%));
+  opacity: calc(.15 + .85 * var(--r, 0));
+}
+.js .reveal {
+  opacity: var(--r, 0);
+  transform: translateY(calc((1 - var(--r, 0)) * 12px));
 }
 .chapter-index {
   margin: 0 0 calc(22 * var(--h));
@@ -338,6 +401,7 @@
   .readout dt { font-size: calc(11 * var(--m)); }
   .readout dd { font-size: calc(15 * var(--m)); white-space: normal; }
 
+  .story-rail { display: none; }
   .chapter-pin { align-items: flex-end; padding: 0 calc(22 * var(--m)) calc(56 * var(--m)); }
   .chapter-copy { width: 100%; }
   .chapter h2 { font-size: calc(34 * var(--m)); }
