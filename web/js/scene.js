@@ -120,9 +120,19 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
     return pts;
   })();
 
+  // Relief is optional: if the normal map fails to load, fall back to a flat
+  // normal so the Moon still renders.
+  const flatNormal = () => {
+    const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+    t.needsUpdate = true;
+    return t;
+  };
   const ready = Promise.all([
     loadTexture("moon_wac_2048.jpg"),
-    loadTexture("moon_normal_2048.jpg", { linear: true }),
+    loadTexture("moon_normal_2048.jpg", { linear: true }).catch((e) => {
+      console.warn("LunarLens: relief map unavailable, rendering without relief", e);
+      return flatNormal();
+    }),
   ]).then(([albedo, relief]) => {
     globeMat.uniforms.map.value = albedo;
     globeMat.uniforms.normalMap.value = relief;

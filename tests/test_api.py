@@ -317,3 +317,9 @@ def test_product_window_advisory_basemap_and_job(make_client, pds4_product, monk
     done = [d for e, d in _events(client, job["job_id"]) if e == "done"][0]
     res = client.get(f"/api/results/{done['result_id']}").json()
     assert res["has_geotiff"] is True and "fetched basemap" in res["label"]
+
+
+def test_pages_and_modules_revalidate(make_client):
+    client, _ = make_client()
+    for path in ("/", "/app", "/static/js/intro.js", "/static/css/landing.css"):
+        assert client.get(path).headers.get("cache-control") == "no-cache", path

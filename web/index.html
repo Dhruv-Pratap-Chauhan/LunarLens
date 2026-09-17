@@ -53,6 +53,8 @@
     try {
       if (!localStorage.getItem("ll-intro-seen") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         document.documentElement.classList.add("intro-pending");
+        // Backstop if the scripts never run: never leave the hero held back.
+        setTimeout(function () { document.documentElement.classList.add("intro-done"); }, 9000);
       }
     } catch (e) { /* storage blocked: no intro */ }
   </script>

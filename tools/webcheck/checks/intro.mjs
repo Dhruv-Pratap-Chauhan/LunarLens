@@ -35,8 +35,20 @@ export default async function intro(b) {
     if (await b.eval(`document.documentElement.classList.contains('intro-done')`)) { skippedIn = (i + 1) * 50; break; }
   }
 
-  const ok = early.pending && early.overlay && early.headlinePaused
+  // A failed texture must not strand the intro or the hero.
+  await b.eval(`localStorage.removeItem('ll-intro-seen')`);
+  await b.send("Network.setBlockedURLs", { urls: ["*moon_normal_2048.jpg", "*moon_wac_2048.jpg"] });
+  await b.goto("/", 300);
+  let failedTextureDone = false;
+  for (let i = 0; i < 90 && !failedTextureDone; i++) {
+    await b.sleep(100);
+    failedTextureDone = await b.eval(`document.documentElement.classList.contains('intro-done')`);
+  }
+  await b.send("Network.setBlockedURLs", { urls: [] });
+  b.errors.length = 0;                        // the blocked loads log errors by design
+
+  const ok = failedTextureDone && early.pending && early.overlay && early.headlinePaused
     && doneAt !== null && doneAt <= 6500 && after.headlineRunning !== undefined && after.overlayGone && after.seen === "1"
     && second.pending === false && replay === true && skippedIn !== null && skippedIn <= 500;
-  return { ok, early, doneAt, after, second, replay, skippedIn };
+  return { ok, early, doneAt, after, second, replay, skippedIn, failedTextureDone };
 }

@@ -60,6 +60,11 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
+        # Pages and their scripts and styles always revalidate (ETag makes that
+        # cheap), so a browser never runs a new page against cached old modules.
+        path = request.url.path
+        if path in ("/", "/app") or (path.startswith("/static/") and path.endswith((".js", ".css", ".html"))):
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     @app.exception_handler(EngineNotReady)

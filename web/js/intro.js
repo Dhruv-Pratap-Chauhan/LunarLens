@@ -44,7 +44,10 @@ export function playIntro({ scene, ready }) {
   for (const [type, fn] of listeners) window.addEventListener(type, fn, { capture: true, passive: true });
 
   scene && scene.intro(0);
-  // Wait for the Moon texture, but never make a slow network hold the page.
-  Promise.race([ready || Promise.resolve(), new Promise((r) => setTimeout(r, 2500))]).then(begin);
+  // Wait for the Moon texture, but never let a slow or failed load hold the
+  // page: a rejected texture promise must still start the timeline.
+  Promise.race([Promise.resolve(ready).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]).then(begin, begin);
+  // And whatever happens to the timeline, hand the page over.
+  setTimeout(finish, 2500 + TOTAL_MS + 1500);
   return { skip };
 }
