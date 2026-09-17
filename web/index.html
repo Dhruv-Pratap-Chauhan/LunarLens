@@ -203,9 +203,109 @@
     <div class="gallery-track" role="list" aria-label="Registered pairs"></div>
   </section>
 
-  <footer class="credits">
-    <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data. No Chandrayaan-2 imagery is included in this site.</p>
-    <p>Type: Manrope (SIL Open Font License). 3D: three.js (MIT).</p>
+  <section class="pipeline" id="pipeline" aria-labelledby="pipeline-title">
+    <header class="section-head">
+      <div>
+        <p class="eyebrow-mono">Under the hood</p>
+        <h2 id="pipeline-title">Five stages, one transform.</h2>
+      </div>
+      <p>Every registration runs the same pipeline, on your machine, with open-source models and no cloud calls. Each stage can refuse a bad answer instead of passing it on.</p>
+    </header>
+    <ol class="stages">
+      <li class="stage-node">
+        <span class="stage-index">01</span>
+        <h3>Ingest</h3>
+        <p>Loads both images at a working resolution and reads each sensor's ground sample distance when the product declares it.</p>
+        <span class="stage-tech">PDS4 · GeoTIFF · PNG</span>
+      </li>
+      <li class="stage-node">
+        <span class="stage-index">02</span>
+        <h3>Normalise</h3>
+        <p>Local contrast equalisation flattens harsh polar shadows so two passes under different Sun angles become comparable.</p>
+        <span class="stage-tech">CLAHE</span>
+      </li>
+      <li class="stage-node">
+        <span class="stage-index">03</span>
+        <h3>Match</h3>
+        <p>A foundation model recognises the same terrain; learned keypoints pair up across it; area correlation takes over when shading defeats them.</p>
+        <span class="stage-tech">DINOv2 · SuperPoint · LightGlue</span>
+      </li>
+      <li class="stage-node">
+        <span class="stage-index">04</span>
+        <h3>Verify</h3>
+        <p>RANSAC keeps only tie-points that agree on one transform; degeneracy and coverage gates refuse fits that only look right.</p>
+        <span class="stage-tech">USAC · 4×4 coverage</span>
+      </li>
+      <li class="stage-node">
+        <span class="stage-index">05</span>
+        <h3>Warp &amp; export</h3>
+        <p>Resamples the image onto the reference grid and writes a GeoTIFF in the reference's projection, with a full JSON report.</p>
+        <span class="stage-tech">GeoTIFF · JSON</span>
+      </li>
+    </ol>
+  </section>
+
+  <section class="proof" id="proof" aria-labelledby="proof-title">
+    <header class="section-head">
+      <div>
+        <p class="eyebrow-mono">Proof</p>
+        <h2 id="proof-title">Measured, not claimed.</h2>
+      </div>
+      <p>Ground-truth error from the benchmark suite: every pair has an exactly known transform, so accuracy is measured against the truth rather than the engine's own fit.</p>
+    </header>
+    <div class="proof-stats">
+      <div class="proof-stat"><p class="proof-value" data-bind="accepted">22 / 22</p><p class="proof-label">benchmark runs produced an accepted transform</p></div>
+      <div class="proof-stat"><p class="proof-value" data-bind="same">0.27 px</p><p class="proof-label">median error when the truth is unambiguous</p></div>
+      <div class="proof-stat"><p class="proof-value" data-bind="bridge">3.5×</p><p class="proof-label">lower error with scale bridging at 2–12× resolution gaps</p></div>
+    </div>
+    <div class="proof-charts">
+      <figure class="chart-card">
+        <figcaption><span>Median ground-truth error by pair kind</span><span class="chart-unit">px</span></figcaption>
+        <div class="bars" aria-hidden="true"></div>
+        <p class="chart-note">Cross-mission pairs settle near 3 px because two archives disagree about where the same ground is — the control pairs isolate the engine's own error.</p>
+      </figure>
+      <figure class="chart-card">
+        <figcaption><span>Error vs resolution gap</span><span class="chart-legend"><i class="lg-flat"></i>no bridge <i class="lg-bridge"></i>scale bridge</span></figcaption>
+        <svg class="line-chart" viewBox="0 0 560 280" role="img" aria-label="Ground-truth error against resolution ratio, with and without scale bridging"></svg>
+        <p class="chart-note">Beyond a 16× gap the reference is too small to carry the detail, and the engine refuses rather than guesses.</p>
+      </figure>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <p class="footer-tagline">Every pixel, in its true place.</p>
+        <p class="footer-sub">Sub-pixel registration for lunar imagery across Sun angle, scale and viewpoint.</p>
+        <a class="pill footer-cta" href="/app"><span>Open workspace</span></a>
+      </div>
+      <nav class="footer-cols" aria-label="Footer">
+        <div>
+          <p class="footer-heading">Workspaces</p>
+          <a href="/app#quick">Quick demo</a>
+          <a href="/app#fusion">Multi-sensor fusion</a>
+          <a href="/app#register">Register any pair</a>
+        </div>
+        <div>
+          <p class="footer-heading">Explore</p>
+          <a href="#story">How it works</a>
+          <a href="#try">Try it</a>
+          <a href="#gallery">Gallery</a>
+          <a href="#proof">Benchmarks</a>
+        </div>
+        <div>
+          <p class="footer-heading">Developers</p>
+          <a href="/api/docs">API reference</a>
+          <a href="#pipeline">Pipeline</a>
+        </div>
+      </nav>
+    </div>
+    <p class="footer-wordmark" aria-hidden="true">LunarLens</p>
+    <div class="footer-bottom">
+      <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap; gallery pairs from NASA LRO, JAXA Kaguya and Clementine. Tie-points come from real LunarLens runs on that public data. No Chandrayaan-2 imagery is included in this site.</p>
+      <p>Type: Manrope and IBM Plex Mono (SIL Open Font License). 3D: three.js (MIT).</p>
+      <a class="footer-toplink" href="#stage">Back to top ↑</a>
+    </div>
   </footer>
 
   <script type="module" src="/static/js/landing.js"></script>

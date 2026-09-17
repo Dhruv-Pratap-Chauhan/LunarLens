@@ -1,0 +1,16 @@
+{
+  "source": "docs/BENCHMARKS.md — §3 headline results (22 runs, 9 datasets) and §6a scale-gap sweep (1380 px Kaguya TC source, bridge with sensor GSD)",
+  "accepted": { "runs": 22, "accepted": 22 },
+  "headline": [
+    { "kind": "Same product", "runs": 2, "median_gt_rmse": 0.274, "best": 0.205 },
+    { "kind": "Control", "runs": 4, "median_gt_rmse": 0.497, "best": 0.447 },
+    { "kind": "Cross-mission", "runs": 16, "median_gt_rmse": 2.978, "best": 1.107 }
+  ],
+  "scale_gap": [
+    { "ratio": 2, "flat": 0.257, "bridge": 0.074 },
+    { "ratio": 4, "flat": 0.440, "bridge": 0.092 },
+    { "ratio": 8, "flat": 1.047, "bridge": 0.310 },
+    { "ratio": 12, "flat": 0.656, "bridge": 0.216 }
+  ],
+  "scale_gap_limit": 16
+}
