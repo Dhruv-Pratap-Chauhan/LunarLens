@@ -52,6 +52,7 @@ function measure() {
   const y = window.scrollY;
   layout = {
     vh: window.innerHeight,
+    maxScroll: document.documentElement.scrollHeight - window.innerHeight,
     spans: chapters.map((el, i) => {
       const r = el.getBoundingClientRect();
       const top = r.top + y;
@@ -174,11 +175,20 @@ function onScroll() {
       ticks.forEach((t, i) => t.setAttribute("aria-current", i === active ? "step" : "false"));
     }
 
+    // Past the end of the story (into the footer), the last chapter's copy
+    // fades over the next 40% of a screen instead of hanging over the page.
+    const endSpan = layout.spans[layout.spans.length - 1];
+    const room = Math.max(1, Math.min(layout.vh * 0.4, layout.maxScroll - (endSpan.top + endSpan.span)));
+    const beyond = (window.scrollY - (endSpan.top + endSpan.span)) / room;
     copies.forEach((c, i) => {
       const t = p - (1 + i);
       const lastChapter = i === copies.length - 1;
-      const exit = lastChapter ? 0 : smoothstep(0.78, 0.98, t);
+      // A pinned chapter releases once it has scrolled (height - viewport); the
+      // copy is gone just before, so it never drifts up under the header.
+      const release = 1 - layout.vh / Math.max(layout.vh + 1, layout.spans[i].span);
+      const exit = lastChapter ? smoothstep(0, 1, beyond) : smoothstep(release - 0.1, release - 0.01, t);
       c.el.style.setProperty("--vis", (1 - exit).toFixed(3));
+      c.el.classList.toggle("is-active", t > -0.1 && exit < 1);
       const enter = Math.min(1, Math.max(0, (t + 0.08) / 0.36));
       const n = c.items.length;
       c.items.forEach((item, k) => {

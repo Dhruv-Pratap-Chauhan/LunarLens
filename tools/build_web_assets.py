@@ -108,6 +108,65 @@ def globe(force: bool) -> None:
     _poster_globe(gray)
 
 
+def relief(force: bool) -> None:
+    """
+    Normal map for the globe from the LOLA + Kaguya merged DEM, 2048 x 1024.
+
+    Trek serves this DEM as 8-bit grey (height) + alpha, and only between 60 N
+    and 60 S. Relief is faded out before that edge so the poles, which the
+    story turns toward the camera, carry no seam; the WAC texture's own shading
+    carries them instead.
+    """
+    out = os.path.join(LUNAR, "moon_normal_2048.jpg")
+    if os.path.exists(out) and not force:
+        return
+    from src.fetch_lunar_data import Product, _fetch_tile
+
+    dem = Product(layer="LRO_LOLAKaguya_DEM_60N60S_512ppd", ext="png", max_zoom=10,
+                  instrument="LOLA + Kaguya TC merged DEM", mission="LRO / Kaguya", agency="NASA/JAXA",
+                  kind="topography", native_res_m=59.0, analog="", note="")
+    z = 3                                  # 16 x 8 tiles of 256 px -> 4096 x 2048
+    h = np.zeros((256 * 2 ** z, 512 * 2 ** z), np.float32)
+    valid = np.zeros_like(h, dtype=np.uint8)
+    for row in range(2 ** z):
+        for col in range(2 ** (z + 1)):
+            tile = _fetch_tile(dem, z, row, col)          # RGB-converted by the fetcher
+            if tile is None:
+                continue
+            # The fetcher converts to RGB, which drops alpha; refetch the raw
+            # tile from its cache path to keep the coverage mask.
+            from src.fetch_lunar_data import CACHE_DIR
+            raw = Image.open(os.path.join(CACHE_DIR, f"{dem.layer}_{z}_{row}_{col}.{dem.ext}"))
+            la = np.asarray(raw.convert("LA"), dtype=np.float32)
+            y0, x0 = row * 256, col * 256
+            h[y0:y0 + 256, x0:x0 + 256] = la[..., 0]
+            valid[y0:y0 + 256, x0:x0 + 256] = (la[..., 1] > 0).astype(np.uint8)
+
+    # Fill outside coverage from the nearest valid heights so gradients at the
+    # edge stay small, then work at the output resolution.
+    h8 = np.clip(h, 0, 255).astype(np.uint8)
+    h8 = cv2.inpaint(h8, (1 - valid) * 255, 5, cv2.INPAINT_TELEA) if valid.min() == 0 else h8
+    height = cv2.resize(h8.astype(np.float32), (2048, 1024), interpolation=cv2.INTER_AREA)
+    height = cv2.GaussianBlur(height, (0, 0), 1.2)
+
+    gx = cv2.Sobel(height, cv2.CV_32F, 1, 0, ksize=3) / 8.0      # grey levels per pixel, east
+    gy = cv2.Sobel(height, cv2.CV_32F, 0, 1, ksize=3) / 8.0      # grey levels per pixel, south
+    lat = np.linspace(90, -90, 1024, dtype=np.float32)[:, None]
+    gx = gx / np.maximum(np.cos(np.radians(lat)), 0.2)           # pixels shrink eastward toward the poles
+    band = np.abs(lat) < 50
+    k = 0.35 / max(float(np.percentile(np.hypot(gx, gy)[np.broadcast_to(band, gx.shape)], 95)), 1e-3)
+    fade = np.clip((59.0 - np.abs(lat)) / (59.0 - 52.0), 0.0, 1.0)
+    fade = fade * fade * (3 - 2 * fade)
+    # Tangent frame: x = east, y = north (image y points south, so north slope is +gy).
+    nx, ny = -gx * k * fade, gy * k * fade
+    nz = np.ones_like(nx)
+    n = np.stack([nx, ny, nz], axis=-1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    rgb = np.clip((n + 1.0) * 127.5, 0, 255).astype(np.uint8)
+    Image.fromarray(rgb).save(out, quality=90, optimize=True)
+    _say(f"{os.path.relpath(out, ROOT)}  {os.path.getsize(out) / 1024:.0f} KB  (relief gain {k:.3f})")
+
+
 def _poster_globe(eq: np.ndarray, size: int = 1400) -> None:
     """Orthographic render of the globe under a low sun, for no-WebGL fallback."""
     h, w = eq.shape
@@ -265,6 +324,7 @@ def main() -> None:
     os.makedirs(LUNAR, exist_ok=True)
     print("vendor"); vendor(args.force)
     print("globe"); globe(args.force)
+    print("relief"); relief(args.force)
     print("pole"); meta = pole(args.force)
     print("story"); story(meta, args.force)
     total = sum(os.path.getsize(os.path.join(LUNAR, f)) for f in os.listdir(LUNAR))

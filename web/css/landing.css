@@ -255,13 +255,14 @@ body::after {
 /* ── chapters ──────────────────────────────────────────────────────────── */
 
 .story { position: relative; z-index: 2; }
-.chapter { position: relative; height: 175vh; }
+.chapter { position: relative; height: 220vh; }   /* 120vh pinned per chapter */
 .chapter:last-child { height: 200vh; }
 .chapter-pin {
   position: sticky; top: 0; height: 100vh; height: 100dvh;
   display: flex; align-items: center;
   padding-left: calc(75.5 * var(--u));
 }
+.chapter:not(.is-active) .chapter-copy { visibility: hidden; }
 .chapter-copy {
   width: min(calc(560 * var(--h)), 42vw);
   /* --vis is the exit: the block lifts and fades as its chapter scrolls away. */

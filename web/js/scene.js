@@ -9,6 +9,7 @@
 // Progress p runs 0..7: hero, then chapters A-F, one unit each.
 
 import * as THREE from "../vendor/three.module.min.js";
+import { createMoonMaterial } from "./moon-material.js";
 
 const ASSETS = "/static/assets/lunar/";
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -53,9 +54,9 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 50);
   const loader = new THREE.TextureLoader();
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const loadTexture = (name) => new Promise((resolve, reject) => {
+  const loadTexture = (name, { linear = false } = {}) => new Promise((resolve, reject) => {
     loader.load(ASSETS + name, (t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
+      t.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;   // normal maps are data, not colour
       t.anisotropy = Math.min(8, maxAniso);
       resolve(t);
     }, undefined, reject);
@@ -69,7 +70,10 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
   scene.add(fill);
 
   // ── globe ────────────────────────────────────────────────────────────────
-  const globeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, transparent: true });
+  const globeMat = createMoonMaterial(story
+    ? { sunIntensity: 1.3, earthshine: 1.0 }
+    : { sunIntensity: 0.65, earthshine: 0.6 });
+  let globeReady = false;
   const globe = new THREE.Mesh(new THREE.SphereGeometry(1, 160, 120), globeMat);
   const globePivot = new THREE.Group();
   globePivot.add(globe);
@@ -100,9 +104,13 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
     return pts;
   })();
 
-  const ready = loadTexture("moon_wac_2048.jpg").then((t) => {
-    globeMat.map = t;
-    globeMat.needsUpdate = true;
+  const ready = Promise.all([
+    loadTexture("moon_wac_2048.jpg"),
+    loadTexture("moon_normal_2048.jpg", { linear: true }),
+  ]).then(([albedo, relief]) => {
+    globeMat.uniforms.map.value = albedo;
+    globeMat.uniforms.normalMap.value = relief;
+    globeReady = true;
     globe.visible = true;
     onReady && onReady();
   });
@@ -349,8 +357,9 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
     globe.rotation.y = clock * 0.035 + 0.6;
     const dive = smooth(1.7, 2.3, p);
     globePivot.scale.setScalar(lerp(1, 2.4, dive));
-    globeMat.opacity = story ? 1 - smooth(1.9, 2.2, p) : 0.55;
-    globe.visible = !!globeMat.map && globeMat.opacity > 0.01;
+    const globeOpacity = story ? 1 - smooth(1.9, 2.2, p) : 0.55;
+    globeMat.uniforms.opacity.value = globeOpacity;
+    globe.visible = globeReady && globeOpacity > 0.01;
     if (globe.visible && !still) dirty = true;          // it turns
 
     // Stars drift with scroll and pointer, and recede once we are on the surface.
@@ -458,6 +467,7 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
       if (leaveT >= 1 && leaveDone) { leaveDone(); leaveDone = null; }
     }
     camera.lookAt(camLook);
+    globeMat.uniforms.sunDirection.value.copy(sun.position).normalize();
 
     if (onLock) {
       let x = 0, y = 0;

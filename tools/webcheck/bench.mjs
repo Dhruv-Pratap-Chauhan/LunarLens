@@ -14,11 +14,12 @@ const result = await withBrowser(async (b) => {
     await new Promise((r) => setTimeout(r, 600));
     const total = document.documentElement.scrollHeight - innerHeight;
     const D = 14000, t0 = performance.now();
-    const intervals = [];
+    const intervals = [], slow = [];
     let last = t0;
     await new Promise((done) => {
       (function step(now) {
         intervals.push(now - last);
+        if (now - last > 20 && intervals.length > 2) slow.push({ ms: +(now - last).toFixed(0), at: +(scrollY / Math.max(1, total)).toFixed(3) });
         last = now;
         const f = Math.min(1, (now - t0) / D);
         scrollTo(0, f * total);
@@ -28,7 +29,7 @@ const result = await withBrowser(async (b) => {
     const s = intervals.slice(2).sort((a, b) => a - b);
     const q = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
     return { frames: s.length, p50: +q(0.5).toFixed(1), p95: +q(0.95).toFixed(1),
-             max: +s[s.length - 1].toFixed(1), over20ms: s.filter((v) => v > 20).length };
+             max: +s[s.length - 1].toFixed(1), over20ms: s.filter((v) => v > 20).length, slow };
   })()`);
   return { ...timing, consoleErrors: b.errors };
 });
