@@ -45,3 +45,6 @@ data/real/.quickmap_tiles/
 # Archived React scaffold - dependencies are restorable with npm install
 archive/react-scaffold/frontend/node_modules/
 archive/react-scaffold/frontend/dist/
+
+# Brainstorming companion mockups
+.superpowers/

@@ -189,3 +189,22 @@ starting" while `/api/health` is unavailable.
 ## Out of scope
 
 Windows launcher; VPS deployment of the web site; editing `app.py`; auth.
+
+## Revision — landing header and hero (2026-09-17)
+
+Chosen in the visual companion from three directions (glass capsule,
+editorial horizon, instrument HUD): **A with C's bottom readout**.
+
+- Header: one floating glass capsule centred at the top — mark + wordmark,
+  hairline separator, the four links, and the white **Open workspace** pill.
+  Frosted (`backdrop-filter`), 12% white hairline, soft drop shadow.
+- Hero: a status chip ("Lunar image registration", pulsing verified-white
+  dot) above a silver-gradient headline (white → grey, weight 500, tight
+  tracking); sub-copy and CTA pair unchanged in wording.
+- Bottom of the first screen: the plain source strip is replaced by a
+  telemetry readout — monospace labels (Sources, Models, Runs) over values
+  (PRADAN · LRO · SELENE · USGS; DINOv2 · SuperPoint · LightGlue; Fully
+  offline) above a hairline.
+- Portrait: capsule collapses to mark + wordmark with the burger menu;
+  readout stacks to one column (three across from 600 px).
+- Scroll chapters, footer and workspaces are unchanged in this revision.
