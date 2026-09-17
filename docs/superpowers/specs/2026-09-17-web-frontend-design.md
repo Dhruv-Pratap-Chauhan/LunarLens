@@ -229,3 +229,47 @@ Desktop-first; phones and tablets keep working but get no special design.
   passed in sessionStorage and skips the slow fade-in.
 - Sparse fixed-size starfield in both scenes, drifting with scroll and pointer,
   dimmed on the terrain.
+
+## Revision — the stunning pass (2026-09-17)
+
+Approved in conversation: all twelve suggestions, desktop first, with the
+workspaces (`/app`, "the engine") upgraded to the same standard as the landing
+page. Streamlit is unchanged.
+
+1. **Photoreal Moon** — custom globe shader: lunar (Lommel-Seeliger) reflectance
+   instead of Lambert limb darkening, a soft terminator, relief from a normal
+   map baked from the LOLA-Kaguya DEM (60°N–60°S; relief fades out poleward),
+   and faint cool Earthshine on the night side.
+2. **Cinematic intro** — first visit only, ≤3 s, skippable by click, key,
+   scroll or the Skip control: stars fade in, the Moon rises, a crosshair
+   sweeps and locks, then the hero entrance plays. Skipped entirely under
+   reduced motion.
+3. **Hands-on demo** — a "Try it" section: drag a misaligned strip onto the
+   terrain; tie-points from the baked story run fly out, rejected ones turn
+   red and fall away, the strip snaps home. Precomputed, offline.
+4. **Workspaces upgrade** — glass rail, count-up metrics, a six-stage progress
+   ring, toasts, image skeletons, a ⌘K command palette, and a 3D results view
+   (warped source settling onto the reference with tie-point lines in 3D).
+5. **New landing sections** — Gallery (baked before/after sliders from real
+   engine runs on the public example pairs), Under the hood (animated pipeline
+   diagram), Proof (animated charts from `docs/BENCHMARKS.md`), and a full
+   footer (oversized wordmark, links, data credits, licences).
+6. **Film finish** — CSS grain and vignette over the plate; additive glow on
+   verified tie-points only.
+7. **Crosshair cursor** — landing page, fine pointers only; snaps to links and
+   buttons.
+8. **Typography** — self-hosted IBM Plex Mono (OFL) for data labels and
+   readouts alongside Manrope.
+9. **Brand kit** — built locally (SVG favicon, touch icon, 1200×630 Open Graph
+   image rendered from HTML, web manifest). Adobe / Canva / Figma / Cloudinary
+   need sign-in and are not used.
+10. **Accessibility pass** — keyboard order and focus, landing skip link,
+    contrast of text tokens, reduced-motion paths.
+11. **SEO and sharing** — meta description, Open Graph / Twitter tags, JSON-LD,
+    `robots.txt`.
+12. **Quality harness** — `tools/webcheck/`: headless-Chrome checks, a scroll
+    frame-timing benchmark and screenshot comparison, used to verify every
+    item above.
+
+Numbers are allowed where they are evidence (Proof charts, the demo readout,
+gallery captions); the story chapter captions stay general.
