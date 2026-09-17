@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#050505">
   <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/Manrope-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="modulepreload" href="/static/vendor/three.module.min.js">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/landing.css">
@@ -41,9 +42,11 @@
     <div class="poster poster-globe"></div>
     <div class="poster poster-pole"></div>
     <canvas class="plate-canvas"></canvas>
+    <div class="vignette"></div>
     <div class="lock-label" aria-hidden="true"><i></i><b>LOCKED</b><span>on the controlled map</span></div>
   </div>
 
+  <div class="grain" aria-hidden="true"></div>
   <div class="stage" id="stage">
     <header class="topbar">
       <nav class="capsule" aria-label="Primary">
@@ -311,5 +314,6 @@
   <script type="module" src="/static/js/landing.js"></script>
   <script type="module" src="/static/js/playground.js"></script>
   <script type="module" src="/static/js/sections.js"></script>
+  <script type="module" src="/static/js/cursor.js"></script>
 </body>
 </html>

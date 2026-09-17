@@ -53,6 +53,12 @@ DOWNLOADS = {
         f"https://cdn.jsdelivr.net/npm/@fontsource-variable/manrope@{MANROPE_VERSION}/files/manrope-latin-wght-normal.woff2",
     os.path.join(FONTS, "Manrope-OFL.txt"):
         f"https://cdn.jsdelivr.net/npm/@fontsource-variable/manrope@{MANROPE_VERSION}/LICENSE",
+    os.path.join(FONTS, "IBMPlexMono-400.woff2"):
+        "https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/files/ibm-plex-mono-latin-400-normal.woff2",
+    os.path.join(FONTS, "IBMPlexMono-500.woff2"):
+        "https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/files/ibm-plex-mono-latin-500-normal.woff2",
+    os.path.join(FONTS, "IBMPlexMono-OFL.txt"):
+        "https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/LICENSE",
 }
 
 # The OHRC window registered in docs/BENCHMARKS.md 10.8, at its corrected

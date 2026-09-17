@@ -23,6 +23,22 @@ const SILVER = new THREE.Color("#9a9999");
 const VERIFIED = new THREE.Color("#e8f1ff");
 const REJECTED = new THREE.Color("#d0645a");
 
+let glowTexture = null;
+function glowSprite() {
+  if (glowTexture) return glowTexture;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.25, "rgba(255,255,255,.45)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  glowTexture = new THREE.CanvasTexture(c);
+  return glowTexture;
+}
+
 export function webglAvailable() {
   try {
     const c = document.createElement("canvas");
@@ -198,10 +214,19 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
       pts.frustumCulled = false;
       pts.renderOrder = 5;
       scene.add(lines, pts);
+      // Verified tie-points get a soft additive glow sharing the points' geometry.
+      let glow = null;
+      if (keep) {
+        glow = new THREE.Points(pg, new THREE.PointsMaterial({ map: glowSprite(), size: 16, sizeAttenuation: false,
+          color: VERIFIED.clone(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+        glow.frustumCulled = false;
+        glow.renderOrder = 5;
+        scene.add(glow);
+      }
       // A stable pseudo-random order so lines do not draw left to right.
       const order = idx.map((_, k) => ((k * 7919) % idx.length) / idx.length);
       const ends = idx.map((i) => toWorld(ties.terrain_uv[i][0], ties.terrain_uv[i][1], 0.003));
-      return { idx, lines, pts, order, ends };
+      return { idx, lines, pts, glow, order, ends };
     };
     // Reticle for the final chapter: four corner brackets and four inward ticks
     // that close in on the strip once it is registered. Drawn over the terrain.
@@ -431,6 +456,8 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
       P.verified.pts.material.color.copy(P.verified.lines.material.color);
       P.verified.lines.material.opacity = reveal * lerp(0.5, 0.95, judge) * (1 - 0.6 * settle);
       P.verified.pts.material.opacity = reveal * lerp(0.6, 1, judge) * (1 - 0.5 * settle);
+      P.verified.glow.visible = tiesOn;
+      P.verified.glow.material.opacity = reveal * judge * 0.55 * (1 - 0.4 * settle);
       P.rejected.lines.material.color.copy(SILVER).lerp(REJECTED, judge);
       P.rejected.pts.material.color.copy(P.rejected.lines.material.color);
       P.rejected.lines.material.opacity = reveal * lerp(0.5, 0.9, judge) * (1 - drop);
