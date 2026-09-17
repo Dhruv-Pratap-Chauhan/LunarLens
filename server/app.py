@@ -404,6 +404,10 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
 
     # ── site ────────────────────────────────────────────────────────────────
 
+    @app.get("/site.webmanifest", include_in_schema=False)
+    def manifest():
+        return FileResponse(os.path.join(WEB, "site.webmanifest"), media_type="application/manifest+json")
+
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
         return RedirectResponse("/static/brand/favicon.svg", status_code=308)

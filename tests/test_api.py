@@ -201,6 +201,23 @@ def test_favicon_redirects_to_the_brand_mark(make_client):
     assert r.status_code == 308 and r.headers["location"] == "/static/brand/favicon.svg"
 
 
+def test_brand_kit_is_served(make_client):
+    import io as _io
+    from PIL import Image as _Image
+    client, _ = make_client()
+    manifest = client.get("/site.webmanifest")
+    assert manifest.status_code == 200 and "manifest+json" in manifest.headers["content-type"]
+    data = manifest.json()
+    assert data["name"] == "LunarLens" and len(data["icons"]) >= 2
+    for icon in data["icons"]:
+        r = client.get(icon["src"])
+        assert r.status_code == 200, icon["src"]
+        w, h = _Image.open(_io.BytesIO(r.content)).size
+        assert f"{w}x{h}" == icon["sizes"]
+    og = client.get("/static/brand/og-image.png")
+    assert og.status_code == 200 and _Image.open(_io.BytesIO(og.content)).size == (1200, 630)
+
+
 def test_site_pages_are_served(make_client):
     client, _ = make_client()
     assert client.get("/").status_code == 200

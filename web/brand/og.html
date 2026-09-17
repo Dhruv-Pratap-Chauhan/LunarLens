@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LunarLens — share image</title>
+<link rel="stylesheet" href="/static/css/base.css">
+<style>
+  /* Rendered at 1200 x 630 by tools/webcheck/brand.mjs into og-image.png. */
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #050505; }
+  .og { position: relative; width: 1200px; height: 630px; }
+  .moon { position: absolute; right: -120px; top: -40px; width: 760px; height: 760px;
+    background: url("/static/assets/lunar/poster_globe.jpg") center / cover; border-radius: 50%; }
+  .shade { position: absolute; inset: 0;
+    background: linear-gradient(90deg, #050505 34%, rgba(5,5,5,.75) 52%, rgba(5,5,5,0) 78%),
+                radial-gradient(ellipse at 80% 50%, transparent 40%, rgba(0,0,0,.5) 90%); }
+  .content { position: absolute; left: 72px; top: 70px; right: 520px; }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 26px; font-weight: 600; letter-spacing: .01em; color: #fff; }
+  .brand img { width: 44px; height: 44px; }
+  .chip { display: inline-flex; align-items: center; gap: 10px; margin-top: 64px; padding: 7px 16px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.16); font-size: 17px; color: #cfcfcf; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: #e8f1ff; box-shadow: 0 0 10px #e8f1ff; }
+  h1 { margin: 22px 0 0; font-size: 78px; line-height: 1.02; font-weight: 500; letter-spacing: -.035em;
+    background: linear-gradient(180deg, #fff 35%, #8d8d8d 115%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .readout { position: absolute; left: 72px; right: 72px; bottom: 54px; display: flex; gap: 64px; padding-top: 20px;
+    border-top: 1px solid rgba(255,255,255,.1); }
+  .readout dt { font-family: var(--mono); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: #8b8a8a; }
+  .readout dd { margin: 6px 0 0; font-size: 19px; color: #fafafa; }
+  .domain { position: absolute; right: 72px; bottom: 58px; font-family: var(--mono); font-size: 17px; color: #cfcfcf; }
+</style>
+</head>
+<body>
+  <div class="og">
+    <div class="moon"></div>
+    <div class="shade"></div>
+    <div class="content">
+      <div class="brand"><img src="/static/brand/favicon.svg" alt="">LunarLens</div>
+      <span class="chip"><i></i>Lunar image registration</span>
+      <h1>Every pixel,<br>in its true place.</h1>
+    </div>
+    <dl class="readout">
+      <div><dt>Accuracy</dt><dd>Sub-pixel ground truth</dd></div>
+      <div><dt>Models</dt><dd>DINOv2 · SuperPoint · LightGlue</dd></div>
+    </dl>
+    <p class="domain">lunarlens.online</p>
+  </div>
+</body>
+</html>
