@@ -1,0 +1,387 @@
+// The Moon, drawn from our own public data.
+//
+// "story" mode acts out the registration pipeline as the page scrolls: a globe
+// turns its south pole into view, the camera dives onto LOLA terrain draped with
+// the LROC NAC controlled mosaic, a strip arrives 1.3 km from where it belongs,
+// tie-points from a real engine run are drawn and verified, and the strip slides
+// home. "backdrop" mode is the dimmed, slowly turning globe behind the workspaces.
+//
+// Progress p runs 0..7: hero, then chapters A-F, one unit each.
+
+import * as THREE from "../vendor/three.module.min.js";
+
+const ASSETS = "/static/assets/lunar/";
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const DEG = Math.PI / 180;
+
+const SILVER = new THREE.Color("#9a9999");
+const VERIFIED = new THREE.Color("#e8f1ff");
+const REJECTED = new THREE.Color("#d0645a");
+
+export function webglAvailable() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl")));
+  } catch {
+    return false;
+  }
+}
+
+export function createScene(canvas, { mode = "story", onReady } = {}) {
+  if (!webglAvailable()) return null;
+
+  const story = mode === "story";
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  } catch {
+    return null;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setClearColor(0x050505, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = story;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 50);
+  const loader = new THREE.TextureLoader();
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const loadTexture = (name) => new Promise((resolve, reject) => {
+    loader.load(ASSETS + name, (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = Math.min(8, maxAniso);
+      resolve(t);
+    }, undefined, reject);
+  });
+
+  // ── light ────────────────────────────────────────────────────────────────
+  const sun = new THREE.DirectionalLight(0xffffff, story ? 3.2 : 1.6);
+  sun.position.set(4, 1.2, 1.8);
+  scene.add(sun, sun.target);
+  const fill = new THREE.HemisphereLight(0xdfe6f0, 0x050505, story ? 0.05 : 0.03);
+  scene.add(fill);
+
+  // ── globe ────────────────────────────────────────────────────────────────
+  const globeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, transparent: true });
+  const globe = new THREE.Mesh(new THREE.SphereGeometry(1, 160, 120), globeMat);
+  const globePivot = new THREE.Group();
+  globePivot.add(globe);
+  globe.visible = false;
+  scene.add(globePivot);
+
+  const ready = loadTexture("moon_wac_2048.jpg").then((t) => {
+    globeMat.map = t;
+    globeMat.needsUpdate = true;
+    globe.visible = true;
+    onReady && onReady();
+  });
+
+  // ── terrain, strip, tie-points (story only; loaded after the globe) ──────
+  let pole = null;
+  if (story) {
+    ready.then(() => loadPole()).then((p) => { pole = p; }).catch((e) => console.warn("terrain unavailable", e));
+  }
+
+  async function loadPole() {
+    const [nac, stripTex, heightBuf, meta, ties] = await Promise.all([
+      loadTexture("pole_nac_1024.jpg"),
+      loadTexture("story_strip.jpg"),
+      fetch(ASSETS + "pole_height_257.u16").then((r) => r.arrayBuffer()),
+      fetch(ASSETS + "pole_meta.json").then((r) => r.json()),
+      fetch(ASSETS + "story_tiepoints.json").then((r) => r.json()),
+    ]);
+    const N = meta.grid;
+    const view = new DataView(heightBuf);
+    const heights = new Float32Array(N * N);
+    const EXAGGERATION = 2.4;
+    const vScale = ((meta.height_max_m - meta.height_min_m) / meta.scene_m) * EXAGGERATION;
+    for (let i = 0; i < N * N; i++) heights[i] = (view.getUint16(i * 2, true) / 65535) * vScale;
+
+    const heightAt = (u, v) => {
+      const x = clamp01(u) * (N - 1), y = clamp01(v) * (N - 1);
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const x1 = Math.min(N - 1, x0 + 1), y1 = Math.min(N - 1, y0 + 1);
+      const fx = x - x0, fy = y - y0;
+      const h = (r, c) => heights[r * N + c];
+      return lerp(lerp(h(y0, x0), h(y0, x1), fx), lerp(h(y1, x0), h(y1, x1), fx), fy);
+    };
+    const toWorld = (u, v, lift, out = new THREE.Vector3()) => out.set(u - 0.5, heightAt(u, v) + lift, v - 0.5);
+
+    const geo = new THREE.PlaneGeometry(1, 1, N - 1, N - 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, heights[i]);
+    geo.computeVertexNormals();
+    const terrainMat = new THREE.MeshStandardMaterial({ map: nac, roughness: 1, metalness: 0, transparent: true, opacity: 0 });
+    const terrain = new THREE.Mesh(geo, terrainMat);
+    terrain.rotation.x = -Math.PI / 2;
+    terrain.castShadow = terrain.receiveShadow = true;
+    terrain.visible = false;
+    scene.add(terrain);
+
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -0.62, right: 0.62, top: 0.62, bottom: -0.62, near: 0.1, far: 8 });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.002;
+
+    // Strip: a small draped grid whose vertices are recomputed as it moves.
+    const SEG = 24;
+    const stripSize = meta.strip_m / meta.scene_m;
+    const stripGeo = new THREE.PlaneGeometry(1, 1, SEG, SEG);
+    const stripUV = stripGeo.attributes.uv;
+    const stripMat = new THREE.MeshBasicMaterial({ map: stripTex, transparent: true, opacity: 0, depthWrite: false });
+    const strip = new THREE.Mesh(stripGeo, stripMat);
+    strip.frustumCulled = false;
+    strip.renderOrder = 2;
+    scene.add(strip);
+    const frameGeo = new THREE.BufferGeometry();
+    frameGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(5 * 3), 3));
+    const frame = new THREE.Line(frameGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+    frame.frustumCulled = false;
+    frame.renderOrder = 3;
+    scene.add(frame);
+
+    // Tie-points, split so verified and rejected can be coloured and faded apart.
+    const CURVE = 10;
+    const makeSet = (keep) => {
+      const idx = ties.inlier.map((ok, i) => (ok === keep ? i : -1)).filter((i) => i >= 0);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(idx.length * CURVE * 2 * 3), 3));
+      const m = new THREE.LineBasicMaterial({ color: SILVER.clone(), transparent: true, opacity: 0, depthWrite: false });
+      const lines = new THREE.LineSegments(g, m);
+      lines.frustumCulled = false;
+      lines.renderOrder = 4;
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(idx.length * 3), 3));
+      const pts = new THREE.Points(pg, new THREE.PointsMaterial({ color: SILVER.clone(), size: 3, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false }));
+      pts.frustumCulled = false;
+      pts.renderOrder = 5;
+      scene.add(lines, pts);
+      // A stable pseudo-random order so lines do not draw left to right.
+      const order = idx.map((_, k) => ((k * 7919) % idx.length) / idx.length);
+      const ends = idx.map((i) => toWorld(ties.terrain_uv[i][0], ties.terrain_uv[i][1], 0.003));
+      return { idx, lines, pts, order, ends };
+    };
+    const verified = makeSet(true);
+    const rejected = makeSet(false);
+
+    const trueUV = meta.true_uv, nominalUV = meta.nominal_uv;
+    return { meta, ties, terrain, terrainMat, strip, stripMat, stripUV, stripSize, frame, verified, rejected, toWorld, trueUV, nominalUV, CURVE };
+  }
+
+  // Place the strip for a centre and rotation; returns a mapper from strip uv to world.
+  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
+  function placeStrip(P, cu, cv, rot, lift) {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const map = (su, sv, extra = 0, out = new THREE.Vector3()) => {
+      const a = (su - 0.5) * P.stripSize, b = (sv - 0.5) * P.stripSize;
+      return P.toWorld(cu + a * c - b * s, cv + a * s + b * c, lift + extra, out);
+    };
+    const posAttr = P.strip.geometry.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      map(P.stripUV.getX(i), 1 - P.stripUV.getY(i), 0, tmpA);
+      posAttr.setXYZ(i, tmpA.x, tmpA.y, tmpA.z);
+    }
+    posAttr.needsUpdate = true;
+    const f = P.frame.geometry.attributes.position;
+    [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]].forEach(([u, v], k) => {
+      map(u, v, 0.0015, tmpA);
+      f.setXYZ(k, tmpA.x, tmpA.y, tmpA.z);
+    });
+    f.needsUpdate = true;
+    return map;
+  }
+
+  function drawTies(P, set, map, reveal, collapse) {
+    const posAttr = set.lines.geometry.attributes.position;
+    const ptsAttr = set.pts.geometry.attributes.position;
+    const n = set.idx.length;
+    let w = 0;
+    for (let k = 0; k < n; k++) {
+      const i = set.idx[k];
+      const r = clamp01((reveal - set.order[k] * 0.55) / 0.45);
+      const start = map(P.ties.strip_uv[i][0], P.ties.strip_uv[i][1], 0.004, tmpA);
+      const end = set.ends[k];
+      const dist = start.distanceTo(end);
+      const arc = Math.max(0.01, dist * 0.2) * (1 - collapse);
+      let px = start.x, py = start.y, pz = start.z;
+      for (let s = 1; s <= P.CURVE; s++) {
+        const t = (s / P.CURVE) * r;
+        tmpB.lerpVectors(start, end, t);
+        tmpB.y += Math.sin(Math.PI * t) * arc;
+        posAttr.setXYZ(w++, px, py, pz);
+        posAttr.setXYZ(w++, tmpB.x, tmpB.y, tmpB.z);
+        px = tmpB.x; py = tmpB.y; pz = tmpB.z;
+      }
+      tmpC.copy(r >= 1 ? end : start);
+      ptsAttr.setXYZ(k, tmpC.x, tmpC.y, tmpC.z);
+    }
+    posAttr.needsUpdate = true;
+    ptsAttr.needsUpdate = true;
+  }
+
+  // ── frame loop ───────────────────────────────────────────────────────────
+  let target = 0, current = 0;
+  const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
+  let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = 0;
+  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function resize() {
+    const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
+    if (w === width && h === height) return;
+    width = w; height = h;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  function setSun(azDeg, elDeg, dist = 3) {
+    const az = azDeg * DEG, el = elDeg * DEG;
+    sun.position.set(Math.cos(el) * Math.cos(az) * dist, Math.sin(el) * dist, Math.cos(el) * Math.sin(az) * dist);
+  }
+
+  function update(dt) {
+    resize();
+    const still = reduce.matches;
+    current = still ? target : current + (target - current) * (1 - Math.exp(-dt * 5));
+    if (!still) clock += dt;
+    pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 3));
+    pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 3));
+    const p = story ? current : 0;
+    const wide = camera.aspect > 1.1;
+
+    // Globe: hero framing on the right, then the south pole turns toward us.
+    const turn = smooth(0.55, 1.95, p);
+    const gx = wide ? lerp(0.92, 0.5, turn) : 0;
+    const gy = wide ? 0 : lerp(-0.62, -0.35, turn);
+    globePivot.position.set(gx, gy, 0);
+    globePivot.rotation.x = lerp(0.12, -1.32, turn);
+    globe.rotation.y = clock * 0.035 + 0.6;
+    const dive = smooth(1.7, 2.3, p);
+    globePivot.scale.setScalar(lerp(1, 2.4, dive));
+    globeMat.opacity = story ? 1 - smooth(1.9, 2.2, p) : 0.55;
+    globe.visible = !!globeMat.map && globeMat.opacity > 0.01;
+
+    const globeCam = new THREE.Vector3(0, 0, lerp(wide ? 4.4 : 5.6, wide ? 3.5 : 4.6, turn));
+    const globeLook = new THREE.Vector3(wide ? lerp(0.25, 0.3, turn) : 0, wide ? 0 : -0.2, 0);
+
+    let sunAz = 20, sunEl = 12;
+    if (!story || p < 1.95) {
+      sun.position.set(4, 1.2, 1.8);
+    }
+
+    const P = story ? pole : null;
+    let terrainBlend = 0;
+    if (P) {
+      terrainBlend = smooth(1.95, 2.3, p);
+      P.terrainMat.opacity = terrainBlend;
+      P.terrain.visible = terrainBlend > 0.01;
+
+      // Sun: grazing, then sweeping across the terrain in chapter C.
+      const sweep = smooth(3.0, 3.9, p);
+      sunAz = lerp(205, 330, sweep);
+      sunEl = lerp(16, 5, smooth(2.9, 3.35, p)) + lerp(0, 5, smooth(3.9, 4.4, p));
+      if (p >= 1.95) setSun(sunAz, sunEl);
+
+      // Strip arrives in B, slides home in F.
+      const arrive = smooth(2.3, 2.7, p);
+      const slide = smooth(6.05, 6.75, p);
+      const cu = lerp(P.nominalUV[0], P.trueUV[0], slide);
+      const cv = lerp(P.nominalUV[1], P.trueUV[1], slide);
+      const rot = lerp(11 * DEG, 0, slide);
+      const lift = 0.006 + 0.22 * (1 - arrive);
+      const map = placeStrip(P, cu, cv, rot, lift);
+      P.stripMat.opacity = arrive * 0.95;
+      P.strip.visible = P.frame.visible = arrive > 0.01;
+      P.frame.material.opacity = arrive * lerp(0.9, 0.35, slide);
+
+      const reveal = smooth(4.05, 4.85, p);
+      const judge = smooth(5.05, 5.45, p);
+      const drop = smooth(5.6, 5.95, p);
+      const settle = smooth(6.6, 6.95, p);
+      const tiesOn = reveal > 0.001;
+      for (const set of [P.verified, P.rejected]) {
+        set.lines.visible = set.pts.visible = tiesOn;
+        if (tiesOn) drawTies(P, set, map, reveal, slide);
+      }
+      P.verified.lines.material.color.copy(SILVER).lerp(VERIFIED, judge);
+      P.verified.pts.material.color.copy(P.verified.lines.material.color);
+      P.verified.lines.material.opacity = reveal * lerp(0.5, 0.95, judge) * (1 - 0.6 * settle);
+      P.verified.pts.material.opacity = reveal * lerp(0.6, 1, judge) * (1 - 0.5 * settle);
+      P.rejected.lines.material.color.copy(SILVER).lerp(REJECTED, judge);
+      P.rejected.pts.material.color.copy(P.rejected.lines.material.color);
+      P.rejected.lines.material.opacity = reveal * lerp(0.5, 0.9, judge) * (1 - drop);
+      P.rejected.pts.material.opacity = reveal * (1 - drop);
+
+      // Camera: oblique over both positions, lower for matching, over the true spot at the end.
+      const mid = P.toWorld(0.5, 0.5, 0);
+      const truth = P.toWorld(P.trueUV[0], P.trueUV[1], 0);
+      const orbit = lerp(-0.18, 0.2, smooth(3.0, 3.9, p));
+      const low = smooth(3.9, 4.6, p);
+      const home = smooth(6.0, 6.9, p);
+      const r = lerp(wide ? 1.05 : 1.45, wide ? 0.82 : 1.15, low);
+      const el = lerp(0.62, 0.5, low);
+      const tc = new THREE.Vector3(Math.sin(orbit) * Math.cos(el) * r, Math.sin(el) * r, Math.cos(orbit) * Math.cos(el) * r).add(mid);
+      const tl = mid.clone().setY(mid.y + 0.02);
+      const hc = truth.clone().add(new THREE.Vector3(0.1, wide ? 0.62 : 0.85, 0.42));
+      tc.lerp(hc, home);
+      tl.lerp(truth, home);
+      camPos.copy(globeCam).lerp(tc, smooth(1.9, 2.45, p));
+      camLook.copy(globeLook).lerp(tl, smooth(1.9, 2.45, p));
+    } else {
+      camPos.copy(globeCam);
+      camLook.copy(globeLook);
+    }
+
+    const par = still ? 0 : (story ? lerp(0.08, 0.025, terrainBlend) : 0.05);
+    camera.position.set(camPos.x + pointer.sx * par, camPos.y - pointer.sy * par * 0.7, camPos.z);
+    camera.lookAt(camLook);
+  }
+
+  function frame(now) {
+    raf = 0;
+    if (!running) return;
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt);
+    renderer.render(scene, camera);
+    raf = requestAnimationFrame(frame);
+  }
+
+  function start() {
+    if (raf || !running) return;
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+  function onVisibility() {
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    } else {
+      start();
+    }
+  }
+  function onPointer(e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pointermove", onPointer, { passive: true });
+  start();
+
+  return {
+    ready,
+    setProgress(p) { target = Math.max(0, Math.min(7, p)); },
+    dispose() {
+      running = false;
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pointermove", onPointer);
+      renderer.dispose();
+    },
+  };
+}

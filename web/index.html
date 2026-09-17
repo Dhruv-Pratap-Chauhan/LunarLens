@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LunarLens — every pixel, in its true place</title>
+  <meta name="description" content="Sub-pixel registration of lunar imagery across Sun angle, scale and viewpoint.">
+  <meta name="theme-color" content="#050505">
+  <link rel="preload" href="/static/fonts/Manrope-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/static/vendor/three.module.min.js">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/landing.css">
+</head>
+<body class="landing">
+
+  <!-- Full-bleed stage behind everything: WebGL when available, still frames otherwise. -->
+  <div class="plate" aria-hidden="true">
+    <div class="poster poster-globe"></div>
+    <div class="poster poster-pole"></div>
+    <canvas class="plate-canvas"></canvas>
+  </div>
+
+  <div class="stage" id="stage">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="LunarLens home">
+        <svg class="mark" viewBox="0 0 48 48" aria-hidden="true">
+          <defs>
+            <linearGradient id="ll-silver" x1="6" y1="2" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#9e9e9e"/><stop offset=".28" stop-color="#a6a6a6"/>
+              <stop offset=".34" stop-color="#a3a3a3"/><stop offset=".40" stop-color="#3a3a3a"/>
+              <stop offset=".55" stop-color="#414141"/><stop offset=".60" stop-color="#7a7a7a"/>
+              <stop offset=".68" stop-color="#8e8e8e"/><stop offset=".80" stop-color="#a9a9a9"/>
+              <stop offset=".95" stop-color="#c4c4c4"/><stop offset="1" stop-color="#cccccc"/>
+            </linearGradient>
+            <mask id="ll-bite"><rect width="48" height="48" fill="#fff"/><circle cx="31" cy="18" r="16" fill="#000"/></mask>
+          </defs>
+          <circle cx="23" cy="25" r="21" fill="url(#ll-silver)" mask="url(#ll-bite)"/>
+          <rect x="30" y="4" width="2" height="9" fill="#fdfdfd"/>
+          <rect x="30" y="23" width="2" height="9" fill="#fdfdfd"/>
+          <rect x="17" y="17" width="9" height="2" fill="#fdfdfd"/>
+          <rect x="36" y="17" width="9" height="2" fill="#fdfdfd"/>
+        </svg>
+      </a>
+      <nav class="links" aria-label="Primary">
+        <a href="#story">How it works</a>
+        <a href="/app#quick">Quick demo</a>
+        <a href="/app#fusion">Fusion</a>
+        <a href="/app#register">Register a pair</a>
+      </nav>
+      <a class="pill pill-nav" href="/app"><span>Open workspace</span></a>
+      <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
+    </header>
+
+    <nav class="menu" id="menu" aria-hidden="true">
+      <div class="menu-inner">
+        <p class="menu-eyebrow">Menu</p>
+        <ul class="menu-list">
+          <li><a href="#story">How it works</a></li>
+          <li><a href="/app#quick">Quick demo</a></li>
+          <li><a href="/app#fusion">Fusion</a></li>
+          <li><a href="/app#register">Register a pair</a></li>
+        </ul>
+        <div class="menu-foot">
+          <a class="pill" href="/app"><span>Open workspace</span></a>
+          <a class="ghost" href="#story">See how it works</a>
+        </div>
+      </div>
+    </nav>
+
+    <main class="hero">
+      <h1 class="headline"><span>Every pixel,</span> <span>in its true place.</span></h1>
+      <p class="sub">
+        <span>Sub-pixel registration for lunar imagery that holds</span>
+        <span>across Sun angle, scale and viewpoint.</span>
+      </p>
+      <div class="actions">
+        <a class="pill pill-cta" href="/app"><span>Open workspace</span></a>
+        <a class="ghost" href="#story">See how it works</a>
+      </div>
+    </main>
+
+    <div class="logos" aria-label="Data sources">
+      <span class="lg">ISRO PRADAN</span>
+      <span class="lg">NASA LRO</span>
+      <span class="lg">JAXA SELENE</span>
+      <span class="lg">USGS</span>
+    </div>
+  </div>
+
+  <div class="story" id="story">
+    <section class="chapter" data-chapter="1">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">001 / 006</p>
+        <h2>A controlled map stays true.</h2>
+        <p>Decades of orbital imagery have been stitched into mosaics tied to laser-altimeter ground control. At the south pole that map is accurate to metres — it is the fixed reference everything else is measured against.</p>
+      </div></div>
+    </section>
+    <section class="chapter" data-chapter="2">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">002 / 006</p>
+        <h2>A new image arrives in the wrong place.</h2>
+        <p>A fresh high-resolution strip is georeferenced from predicted orbit and pointing. Here it lands <b class="num" data-bind="offset">1.3 km</b> from the ground it actually shows — close enough to look right, far enough to be useless.</p>
+      </div></div>
+    </section>
+    <section class="chapter" data-chapter="3">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">003 / 006</p>
+        <h2>Sun angle changes everything.</h2>
+        <p>Near the pole the Sun never climbs far above the horizon. The same crater throws a different shadow on every pass, so two images of the same ground can share almost no pixels that look alike.</p>
+      </div></div>
+    </section>
+    <section class="chapter" data-chapter="4">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">004 / 006</p>
+        <h2>Matching finds the same ground.</h2>
+        <p>Contrast is normalised, then SuperPoint and LightGlue propose correspondences between the strip and the map — <b class="num" data-bind="candidates">344</b> candidate tie-points on this run, with DINOv2 embeddings and area correlation to fall back on when shading defeats keypoints.</p>
+      </div></div>
+    </section>
+    <section class="chapter" data-chapter="5">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">005 / 006</p>
+        <h2>Verification rejects what disagrees.</h2>
+        <p>RANSAC keeps only tie-points that agree on one geometric transform, then checks they spread across the frame instead of clustering. <b class="num" data-bind="inliers">317</b> survive here, with an inlier RMSE of <b class="num" data-bind="rmse">1.18 px</b>.</p>
+      </div></div>
+    </section>
+    <section class="chapter" data-chapter="6">
+      <div class="chapter-pin"><div class="chapter-copy">
+        <p class="chapter-index">006 / 006</p>
+        <h2>Registered.</h2>
+        <p>The strip is resampled onto the map's grid and exported as a GeoTIFF that opens on the right ground. Corrected <b class="num" data-bind="corrected">1334 m</b>.</p>
+        <div class="actions actions-flow">
+          <a class="pill pill-cta" href="/app"><span>Open workspace</span></a>
+          <a class="ghost" href="/app#register">Register your own pair</a>
+        </div>
+      </div></div>
+    </section>
+  </div>
+
+  <footer class="credits">
+    <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data<span data-bind="note"></span>. No Chandrayaan-2 imagery is included in this site.</p>
+    <p>Type: Manrope (SIL Open Font License). 3D: three.js (MIT).</p>
+  </footer>
+
+  <script type="module" src="/static/js/landing.js"></script>
+</body>
+</html>
