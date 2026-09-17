@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -403,6 +403,10 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
         return _png(resize_preview(bm["array"]), bm.setdefault("png", {}), "preview")
 
     # ── site ────────────────────────────────────────────────────────────────
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return RedirectResponse("/static/brand/favicon.svg", status_code=308)
 
     @app.get("/", include_in_schema=False)
     def index():

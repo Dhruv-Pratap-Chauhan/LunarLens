@@ -48,3 +48,6 @@ archive/react-scaffold/frontend/dist/
 
 # Brainstorming companion mockups
 .superpowers/
+
+# Web check screenshots and baselines (tools/webcheck)
+output/webcheck/

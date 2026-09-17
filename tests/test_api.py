@@ -195,6 +195,12 @@ def test_not_ready_engine_answers_503_not_a_crash():
     assert client.post("/api/jobs", data={"kind": "quick"}).status_code == 503
 
 
+def test_favicon_redirects_to_the_brand_mark(make_client):
+    client, _ = make_client()
+    r = client.get("/favicon.ico", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "/static/brand/favicon.svg"
+
+
 def test_site_pages_are_served(make_client):
     client, _ = make_client()
     assert client.get("/").status_code == 200

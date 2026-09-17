@@ -108,3 +108,21 @@ pytest tests
 
 `tests/test_api.py` drives the API with a fake pipeline and a real
 GDAL-written PDS4 product, so it runs in about a second without models.
+
+## Quality checks
+
+`tools/webcheck/` drives a headless Chrome over the DevTools Protocol with no
+npm dependencies (Node 22+ and Google Chrome). Start the server first
+(`./start_web.sh`), then:
+
+```bash
+node tools/webcheck/run.mjs smoke              # named checks from tools/webcheck/checks/
+node tools/webcheck/bench.mjs                  # 14 s scroll; fails on any frame over 20 ms
+python tools/webcheck/compare.py smoke-landing # screenshot vs baseline (--accept to update)
+```
+
+Every check fails on console errors, and on a page that did not load, so a
+stopped server cannot pass. Screenshots go to `output/webcheck/` (git-ignored).
+The benchmark measures the machine it runs on; close other WebGL tabs and
+repeat a failing run once before treating it as a regression. Set `CHROME` if
+Chrome is not at the macOS default path, and `WEBCHECK_BASE` for another host.

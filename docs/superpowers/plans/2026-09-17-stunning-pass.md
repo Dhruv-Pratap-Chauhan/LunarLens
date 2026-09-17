@@ -29,7 +29,7 @@
 These are visual features, so the "failing test" for most tasks is a headless-browser
 check in `tools/webcheck/checks/` written before the feature, run to fail, then
 passing. Checks assert DOM state, computed styles, animation state and pixel
-statistics from screenshots; screenshots land in `outputs/webcheck/` (git-ignored)
+statistics from screenshots; screenshots land in `output/webcheck/` (git-ignored)
 for human review. Python-side work (asset bakes, routes) uses pytest.
 
 Run any check with:
@@ -46,7 +46,7 @@ node tools/webcheck/run.mjs <check-name>        # server must be running on :800
 | `tools/webcheck/run.mjs` | Run named checks, print JSON results, non-zero exit on failure |
 | `tools/webcheck/checks/*.mjs` | One check per feature |
 | `tools/webcheck/bench.mjs` | Scroll frame-timing benchmark |
-| `tools/webcheck/compare.py` | Screenshot diff against `outputs/webcheck/baseline/` |
+| `tools/webcheck/compare.py` | Screenshot diff against `output/webcheck/baseline/` |
 | `tools/build_web_assets.py` | + `relief()`, `gallery()`, `fonts()` (Plex Mono), `brand()` |
 | `web/js/moon-material.js` | Globe ShaderMaterial (lunar reflectance, relief, Earthshine) |
 | `web/js/scene.js` | Uses moon material; `intro()` API; tie-point glow |
@@ -68,7 +68,7 @@ node tools/webcheck/run.mjs <check-name>        # server must be running on :800
 
 **Files:**
 - Create: `tools/webcheck/cdp.mjs`, `tools/webcheck/run.mjs`, `tools/webcheck/bench.mjs`, `tools/webcheck/compare.py`, `tools/webcheck/checks/smoke.mjs`
-- Modify: `.gitignore` (add `outputs/webcheck/`), `docs/WEB.md` (Quality section)
+- Modify: `.gitignore` (add `output/webcheck/`), `docs/WEB.md` (Quality section)
 
 **Interfaces:**
 - Produces: `export async function withBrowser(fn, {width=1487,height=1058})` in `cdp.mjs`, where `fn(b)` receives
@@ -81,7 +81,7 @@ node tools/webcheck/run.mjs <check-name>        # server must be running on :800
 - [ ] **Step 3:** Write `run.mjs`: `node run.mjs smoke [more...]` → import each check, print JSON, exit 1 if any `ok` is false.
 - [ ] **Step 4:** Run `node tools/webcheck/run.mjs smoke` against the running server. Expected: `ok: true`.
 - [ ] **Step 5:** Write `bench.mjs` (the 14 s full-page scroll timing used in this session) returning `{p50,p95,max,over20ms}`; `ok` when `over20ms === 0`. Run it; record the baseline numbers in the commit message.
-- [ ] **Step 6:** Write `compare.py <name>`: loads `outputs/webcheck/<name>.png` and `outputs/webcheck/baseline/<name>.png` with PIL, prints mean absolute difference, exit 1 above 6.0.
+- [ ] **Step 6:** Write `compare.py <name>`: loads `output/webcheck/<name>.png` and `output/webcheck/baseline/<name>.png` with PIL, prints mean absolute difference, exit 1 above 6.0.
 - [ ] **Step 7:** Document the harness in `docs/WEB.md`; commit `test: headless-Chrome web checks, scroll benchmark and screenshot compare`.
 
 ### Task 2: Photoreal Moon (item 1)
@@ -100,7 +100,7 @@ node tools/webcheck/run.mjs <check-name>        # server must be running on :800
 - [ ] **Step 3 (check):** `checks/moon.mjs` — load `/` at progress 0, screenshot, sample the globe: night-side mean luminance ∈ [3, 20] (Earthshine, not pure black), and lit-limb/lit-centre luminance ratio ≥ 0.75 (lunar reflectance, no strong limb darkening). Run: fails on the Lambert material.
 - [ ] **Step 4:** `moon-material.js`: vertex shader passes world normal, world position and uv; fragment builds a tangent frame from the sphere normal (east = normalize(cross(up, n)), north = cross(n, east)), perturbs the normal from the normal map × `reliefStrength`, computes `mu0 = dot(nPerturbed, sun)`, `mu = dot(nGeom, view)`, lunar term `L = mu0 > 0 ? mu0 / (mu0 + mu) : 0` smoothed across a soft terminator `smoothstep(-0.04, 0.10, mu0)`, adds `earthshine · vec3(0.55,0.62,0.75) · (1 - smoothstep(-0.1, 0.2, mu0))`, samples `map` in sRGB→linear, outputs with `opacity`. Transparent, `depthWrite` true.
 - [ ] **Step 5:** `scene.js`: replace the globe's MeshStandardMaterial with `createMoonMaterial`; load the normal map with the WAC texture; drive `sunDirection` from the existing `sun.position` and `opacity` from the existing fade; backdrop mode uses `earthshine 0.6`, story `1.0`.
-- [ ] **Step 6:** Run `moon` check (PASS), `bench` (0 over 20 ms), view `outputs/webcheck/moon.png`. Commit `feat: photoreal Moon — lunar reflectance, LOLA relief, Earthshine`.
+- [ ] **Step 6:** Run `moon` check (PASS), `bench` (0 over 20 ms), view `output/webcheck/moon.png`. Commit `feat: photoreal Moon — lunar reflectance, LOLA relief, Earthshine`.
 
 ### Task 3: Workspaces upgrade — glass, metrics, toasts, skeletons (item 4a)
 
@@ -249,6 +249,6 @@ node tools/webcheck/run.mjs <check-name>        # server must be running on :800
 ### Task 15: Final regression sweep (item 12, close-out)
 
 - [ ] **Step 1:** Run every check: `node tools/webcheck/run.mjs smoke moon app-shell ring palette results3d intro playground gallery sections polish a11y` and `node tools/webcheck/bench.mjs`; `pytest tests`.
-- [ ] **Step 2:** Capture baselines into `outputs/webcheck/baseline/` for `hero`, `chapter-c`, `registered`, `gallery`, `proof`, `app-report`; document the refresh command in `docs/WEB.md`.
+- [ ] **Step 2:** Capture baselines into `output/webcheck/baseline/` for `hero`, `chapter-c`, `registered`, `gallery`, `proof`, `app-report`; document the refresh command in `docs/WEB.md`.
 - [ ] **Step 3:** Mobile sanity: at 375×812 and 768×1024, `scrollWidth === innerWidth` on `/` and `/app`, no console errors.
 - [ ] **Step 4:** Update `docs/WEB.md` (new sections, harness usage, asset rebuild steps); commit `docs: web frontend — stunning pass and quality harness`.
