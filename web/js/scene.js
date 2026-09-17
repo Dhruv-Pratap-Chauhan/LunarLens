@@ -14,6 +14,8 @@ const ASSETS = "/static/assets/lunar/";
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
+// Settles past its target and back: the reticle "locks" rather than stops.
+const easeOutBack = (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; };
 const DEG = Math.PI / 180;
 
 const SILVER = new THREE.Color("#9a9999");
@@ -29,7 +31,7 @@ export function webglAvailable() {
   }
 }
 
-export function createScene(canvas, { mode = "story", onReady } = {}) {
+export function createScene(canvas, { mode = "story", onReady, onLock } = {}) {
   if (!webglAvailable()) return null;
 
   const story = mode === "story";
@@ -169,6 +171,17 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
       const ends = idx.map((i) => toWorld(ties.terrain_uv[i][0], ties.terrain_uv[i][1], 0.003));
       return { idx, lines, pts, order, ends };
     };
+    // Reticle for the final chapter: four corner brackets and four inward ticks
+    // that close in on the strip once it is registered. Drawn over the terrain.
+    const reticleGeo = new THREE.BufferGeometry();
+    reticleGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(12 * 2 * 3), 3));
+    const reticle = new THREE.LineSegments(reticleGeo, new THREE.LineBasicMaterial({
+      color: VERIFIED.clone(), transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+    reticle.frustumCulled = false;
+    reticle.renderOrder = 6;
+    reticle.visible = false;
+    scene.add(reticle);
+
     const verified = makeSet(true);
     const rejected = makeSet(false);
 
@@ -187,7 +200,7 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     sun.shadow.needsUpdate = true;
 
     const trueUV = meta.true_uv, nominalUV = meta.nominal_uv;
-    return { meta, ties, terrain, terrainMat, strip, stripMat, stripUV, stripSize, frame, verified, rejected, toWorld, trueUV, nominalUV, CURVE };
+    return { meta, ties, terrain, terrainMat, strip, stripMat, stripUV, stripSize, frame, reticle, verified, rejected, toWorld, trueUV, nominalUV, CURVE };
   }
 
   // Place the strip for a centre and rotation; returns a mapper from strip uv to world.
@@ -211,6 +224,28 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     });
     f.needsUpdate = true;
     return map;
+  }
+
+  // Brackets at scale k around the strip centre, in strip uv (1 = the strip's own edge).
+  function placeReticle(P, map, k) {
+    const attr = P.reticle.geometry.attributes.position;
+    const arm = 0.2, tick = 0.12, lift = 0.012;
+    let w = 0;
+    const seg = (u0, v0, u1, v1) => {
+      map(u0, v0, lift, tmpA); attr.setXYZ(w++, tmpA.x, tmpA.y, tmpA.z);
+      map(u1, v1, lift, tmpA); attr.setXYZ(w++, tmpA.x, tmpA.y, tmpA.z);
+    };
+    const at = (c) => 0.5 + (c - 0.5) * k;
+    for (const [cu, cv] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      const u = at(cu), v = at(cv), du = cu ? -arm : arm, dv = cv ? -arm : arm;
+      seg(u, v, u + du, v);
+      seg(u, v, u, v + dv);
+    }
+    seg(0.5, at(0), 0.5, at(0) + tick);
+    seg(0.5, at(1), 0.5, at(1) - tick);
+    seg(at(0), 0.5, at(0) + tick, 0.5);
+    seg(at(1), 0.5, at(1) - tick, 0.5);
+    attr.needsUpdate = true;
   }
 
   function drawTies(P, set, map, reveal, collapse) {
@@ -245,6 +280,7 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
   let target = 0, current = 0;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = 0;
+  let lockAnchor = new THREE.Vector3(), lockOpacity = 0, lockKey = "";
   let dirty = true, shadowKey = "", lastRender = 0, frameEma = 16.7, sinceResolutionChange = 0, poleSeen = false, renderedLast = false;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -330,6 +366,17 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
       P.strip.visible = P.frame.visible = arrive > 0.01;
       P.frame.material.opacity = arrive * lerp(0.9, 0.35, slide);
 
+      // Lock: brackets close in with a small overshoot once the strip is home.
+      const lockIn = smooth(6.4, 6.6, p);
+      P.reticle.visible = lockIn > 0.01;
+      if (P.reticle.visible) {
+        const k = lerp(2.4, 1.16, easeOutBack(clamp01((p - 6.4) / 0.45)));
+        placeReticle(P, map, k);
+        P.reticle.material.opacity = lockIn * 0.95;
+        lockAnchor = map(0.5 + 0.5 * k, 0.5 - 0.5 * k, 0.012, lockAnchor);
+      }
+      lockOpacity = smooth(6.72, 6.9, p);
+
       const reveal = smooth(4.05, 4.85, p);
       const judge = smooth(5.05, 5.45, p);
       const drop = smooth(5.6, 5.95, p);
@@ -371,6 +418,21 @@ export function createScene(canvas, { mode = "story", onReady } = {}) {
     const par = still ? 0 : (story ? lerp(0.08, 0.025, terrainBlend) : 0.05);
     camera.position.set(camPos.x + pointer.sx * par, camPos.y - pointer.sy * par * 0.7, camPos.z);
     camera.lookAt(camLook);
+
+    if (onLock) {
+      let x = 0, y = 0;
+      if (lockOpacity > 0) {
+        camera.updateMatrixWorld();
+        const v = lockAnchor.clone().project(camera);
+        x = Math.round((v.x + 1) / 2 * width);
+        y = Math.round((1 - v.y) / 2 * height);
+      }
+      const key = `${x},${y},${lockOpacity.toFixed(3)}`;
+      if (key !== lockKey) {
+        lockKey = key;
+        onLock({ x, y, opacity: lockOpacity });
+      }
+    }
   }
 
   function frame(now) {

@@ -44,6 +44,22 @@
 .in-story .plate::after { opacity: .35; }
 .plate::after { z-index: 1; }
 
+/* "Locked" tag that follows the reticle's corner in the final chapter. */
+.lock-label {
+  position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none;
+  display: flex; align-items: baseline; gap: 10px; white-space: nowrap;
+  transform: translate(var(--lx, -999px), var(--ly, -999px));
+  opacity: var(--lo, 0);
+  font-family: var(--mono); font-size: 11px; letter-spacing: .16em; color: var(--verified);
+}
+.lock-label i {
+  align-self: center; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--verified); box-shadow: 0 0 8px var(--verified);
+}
+.lock-label b { font-weight: 500; }
+.lock-label span { font-family: var(--font); font-size: 12px; letter-spacing: .02em; color: var(--muted); }
+.no-webgl .lock-label { display: none; }
+
 /* ── stage: first viewport ─────────────────────────────────────────────── */
 
 .stage {
@@ -54,7 +70,7 @@
 
 /* Glass capsule: brand, links and the primary pill in one floating bar. */
 .capsule {
-  position: absolute; left: 50%; top: calc(27 * var(--u)); transform: translateX(-50%);
+  position: fixed; z-index: 10; left: 50%; top: calc(27 * var(--u)); transform: translateX(-50%);
   display: flex; align-items: center; gap: calc(30 * var(--u));
   height: calc(58 * var(--u)); padding: 0 calc(7 * var(--u)) 0 calc(20 * var(--u));
   border-radius: 999px; white-space: nowrap;
@@ -63,7 +79,27 @@
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 calc(18 * var(--u)) calc(50 * var(--u)) rgba(0,0,0,.35);
   -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
   font-size: calc(17 * var(--u)); color: var(--nav);
+  transition: top .6s var(--ease), height .6s var(--ease), background-color .6s var(--ease), box-shadow .6s var(--ease);
 }
+.pill-nav { transition: height .6s var(--ease), transform .5s var(--ease), background-color .3s var(--ease); }
+.nav-condensed .capsule {
+  top: calc(14 * var(--u)); height: calc(50 * var(--u));
+  background: rgba(12,12,12,.62);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 calc(14 * var(--u)) calc(40 * var(--u)) rgba(0,0,0,.55);
+}
+.nav-condensed .pill-nav { height: calc(38 * var(--u)); }
+
+/* Story progress: a hairline along the capsule's lower edge, filled by scroll. */
+.story-progress {
+  position: absolute; left: calc(28 * var(--u)); right: calc(28 * var(--u)); bottom: -1px; height: 1px;
+  background: rgba(255,255,255,.08); overflow: hidden;
+  opacity: 0; transition: opacity .6s var(--ease);
+}
+.story-progress::after {
+  content: ""; position: absolute; inset: 0; background: var(--verified);
+  transform-origin: left center; transform: scaleX(var(--story, 0));
+}
+.nav-condensed .story-progress { opacity: 1; }
 .brand { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); color: #fff; }
 .brand-mark { width: calc(26 * var(--u)); height: calc(26 * var(--u)); flex: none; }
 .wordmark { font-size: calc(18 * var(--u)); font-weight: 600; letter-spacing: .02em; }
@@ -99,11 +135,25 @@
   margin: 0;
   font-size: calc(80 * var(--h)); line-height: calc(84 * var(--h));
   font-weight: 500; letter-spacing: -.035em;
-  white-space: nowrap;
-  background: linear-gradient(180deg, #ffffff 30%, #8d8d8d 110%);
+  white-space: nowrap; color: var(--ink);
+}
+/* Each line rises from behind its own edge; the silver runs top line to bottom
+   line, and one highlight sweeps across after the lines have landed. */
+.headline .line { display: block; overflow: hidden; padding-bottom: .1em; margin-bottom: -.1em; }
+.headline .line-inner {
+  display: block;
+  background-image:
+    linear-gradient(100deg, transparent 42%, rgba(244,248,255,.95) 50%, transparent 58%),
+    linear-gradient(180deg, var(--silver-top), var(--silver-bottom));
+  background-size: 250% 100%, 100% 100%;
+  background-position: 150% 0, 0 0;
+  background-repeat: no-repeat;
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-.headline span { display: block; }
+.headline .line:first-child .line-inner { --silver-top: #ffffff; --silver-bottom: #e4e4e4; }
+.headline .line:last-child .line-inner { --silver-top: #cdcdcd; --silver-bottom: #8f8f8f; }
+@keyframes lineUp { from { transform: translateY(108%); } }
+@keyframes sheen { from { background-position: 150% 0, 0 0; } to { background-position: -50% 0, 0 0; } }
 
 .sub {
   position: absolute; left: calc(75.5 * var(--u)); top: calc(230.5 * var(--u) + 196 * var(--h));
@@ -140,7 +190,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .capsule { animation: riseCapsule .8s var(--ease) both; }
   .chip { animation: rise .9s var(--ease) both; }
-  .headline { animation: rise .9s var(--ease) .06s both; }
+  .headline .line-inner { animation: lineUp 1.1s var(--ease) .06s both, sheen 1.6s ease-in-out 1.2s both; }
+  .headline .line:last-child .line-inner { animation-delay: .18s, 1.35s; }
   .sub { animation: rise .9s var(--ease) .14s both; }
   .hero .pill-cta, .hero .ghost { animation: rise .9s var(--ease) .22s both; }
   .readout { animation: fade 1.1s ease .34s both; }
@@ -208,13 +259,28 @@
     padding: calc(22 * var(--m) + env(safe-area-inset-top)) calc(22 * var(--m) + env(safe-area-inset-right))
              calc(28 * var(--m) + env(safe-area-inset-bottom)) calc(22 * var(--m) + env(safe-area-inset-left));
   }
-  .topbar { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 5; }
+  .topbar {
+    position: fixed; z-index: 5; top: 0; left: 0; right: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: calc(14 * var(--m) + env(safe-area-inset-top)) calc(22 * var(--m) + env(safe-area-inset-right))
+             calc(14 * var(--m)) calc(22 * var(--m) + env(safe-area-inset-left));
+    border-bottom: 1px solid transparent;
+    transition: background-color .5s var(--ease), border-color .5s var(--ease);
+  }
+  .nav-condensed .topbar {
+    background: rgba(5,5,5,.62); border-bottom-color: rgba(255,255,255,.06);
+    -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%);
+  }
+  .nav-condensed .capsule { top: auto; height: auto; background: none; box-shadow: none; }
+  .story-progress { left: 0; right: 0; bottom: -1px; }
   .capsule {
     position: static; transform: none; height: auto; padding: 0; gap: 0;
     background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .capsule-sep, .capsule-link, .pill-nav { display: none; }
-  .capsule { animation-name: rise; }          /* riseCapsule re-centres with translateX(-50%) */
+  /* Opacity only: a transform animation would re-centre the capsule (riseCapsule)
+     and make it the containing block for the full-width progress hairline. */
+  .capsule { animation-name: fade; }
   .brand-mark { width: calc(34 * var(--m)); height: calc(34 * var(--m)); }
   .wordmark { font-size: calc(18 * var(--m)); }
 
@@ -260,7 +326,6 @@
   .chip, .headline, .sub, .hero .pill-cta, .hero .ghost, .readout { position: static; transform: none; }
   .chip { margin-bottom: calc(18 * var(--m)); font-size: calc(13 * var(--m)); }
   .headline { white-space: normal; font-size: calc(46 * var(--m)); line-height: 1.06; }
-  .headline span { display: inline; }
   .sub { margin-top: calc(18 * var(--m)); font-size: calc(17 * var(--m)); line-height: 1.45; word-spacing: 0; }
   .sub span { display: inline; white-space: normal; }
   .hero .actions { display: flex; align-items: center; gap: calc(26 * var(--m)); margin-top: calc(28 * var(--m)); }
@@ -286,6 +351,5 @@
 
 @media (min-width: 600px) and (max-aspect-ratio: 11/10) {
   :root { --m: min(calc(100vw / 860), calc(100vh / 760), 1.25px); }
-  .headline span { display: block; }
   .readout { grid-template-columns: repeat(3, auto); justify-content: start; gap: calc(40 * var(--m)); }
 }

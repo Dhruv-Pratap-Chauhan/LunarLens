@@ -18,6 +18,7 @@
     <div class="poster poster-globe"></div>
     <div class="poster poster-pole"></div>
     <canvas class="plate-canvas"></canvas>
+    <div class="lock-label" aria-hidden="true"><i></i><b>LOCKED</b><span>on the controlled map</span></div>
   </div>
 
   <div class="stage" id="stage">
@@ -49,6 +50,7 @@
         <a class="capsule-link" href="/app#fusion">Fusion</a>
         <a class="capsule-link" href="/app#register">Register a pair</a>
         <a class="pill pill-nav" href="/app"><span>Open workspace</span></a>
+        <span class="story-progress" aria-hidden="true"></span>
       </nav>
       <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
     </header>
@@ -71,7 +73,10 @@
 
     <main class="hero">
       <p class="chip"><i aria-hidden="true"></i>Lunar image registration</p>
-      <h1 class="headline"><span>Every pixel,</span> <span>in its true place.</span></h1>
+      <h1 class="headline">
+        <span class="line"><span class="line-inner">Every pixel,</span></span>
+        <span class="line"><span class="line-inner">in its true place.</span></span>
+      </h1>
       <p class="sub">
         <span>Sub-pixel registration for lunar imagery that holds</span>
         <span>across Sun angle, scale and viewpoint.</span>

@@ -27,8 +27,18 @@ window.addEventListener("resize", () => {
 
 // ── scene ─────────────────────────────────────────────────────────────────
 // Reduced motion and missing WebGL both get still frames per chapter.
+const lockLabel = document.querySelector(".lock-label");
 const scene = !reduce.matches && webglAvailable()
-  ? createScene(canvas, { mode: "story", onReady: () => canvas.classList.add("is-ready") })
+  ? createScene(canvas, {
+    mode: "story",
+    onReady: () => canvas.classList.add("is-ready"),
+    // The scene projects the reticle's corner to the screen; the label follows it.
+    onLock: ({ x, y, opacity }) => {
+      lockLabel.style.setProperty("--lx", `${x + 14}px`);
+      lockLabel.style.setProperty("--ly", `${y - 30}px`);
+      lockLabel.style.setProperty("--lo", opacity.toFixed(3));
+    },
+  })
   : null;
 body.classList.add(scene ? "has-webgl" : "no-webgl");
 
@@ -72,6 +82,10 @@ function onScroll() {
     const p = progress();
     scene && scene.setProgress(p);
     body.classList.toggle("in-story", p > 0.85);
+    // The header condenses once the hero has mostly scrolled away, and its
+    // hairline fills across the six chapters.
+    body.classList.toggle("nav-condensed", p > 0.55);
+    root.style.setProperty("--story", Math.min(1, Math.max(0, (p - 1) / 6)).toFixed(4));
     body.classList.toggle("at-pole", p >= 2.0);
     // Copy for chapter k is fully visible through the middle of its span.
     chapters.forEach((el, i) => {
