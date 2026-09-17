@@ -744,7 +744,7 @@ profile is read through `get_model_config()`.
 
 ### Device selection
 
-`DEVICE` auto-detects CUDA, then Apple MPS, then CPU. The pipeline is
+`DEVICE` auto-detects CUDA by launching a real matrix multiplication kernel (to prevent silent failures on unsupported architectures like Blackwell with older `cu` wheels), then gracefully falls back to Apple MPS, and finally CPU. The pipeline is
 device-agnostic; only throughput changes.
 
 ### Paths

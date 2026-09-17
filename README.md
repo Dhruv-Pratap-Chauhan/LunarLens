@@ -290,8 +290,7 @@ grid, and a downloadable JSON report.
 
 ---
 
-## Quick start
-
+### macOS / Linux
 ```bash
 python3 -m venv venv && source venv/bin/activate
 pip install torch torchvision
@@ -299,8 +298,17 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-First launch downloads model weights (~85 MB) and builds the real-imagery
-datasets (~9 MB). Subsequent launches are immediate.
+### Windows (Automated Setup)
+```cmd
+start.bat
+```
+`start.bat` provides a zero-friction clone-and-run experience for Windows:
+- Creates the `venv` and installs dependencies automatically.
+- Installs PyTorch with **CUDA 12.8 (cu128)** for compatibility with the latest NVIDIA GPUs (including Blackwell).
+- Verifies CUDA actually works by executing a test kernel matmul (not just checking driver presence). If the kernel fails, it safely falls back to a CPU installation.
+- Warms the model caches (downloads DINOv2 weights) before launching the app, eliminating the 20-60s cold start for the first user.
+
+### Headless execution
 
 ```bash
 python benchmark.py --controls        # reproduce the accuracy tables
@@ -308,6 +316,8 @@ python run_demo.py                    # headless single pair
 python -m src.fetch_lunar_data --list # available products and sites
 python -m src.build_demo_data --force # rebuild datasets from source
 ```
+
+**Optimization Note:** On CPU-only hosts, Monte Carlo Dropout is now disabled by default to save ~12 seconds per run. It remains active by default on CUDA/MPS devices.
 
 Deployment, security posture and operations:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

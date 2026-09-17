@@ -31,14 +31,14 @@ browser instead, and `--fresh` stops the running one first.
 use `start.bat`, which is the equivalent for `netstat`, `start` and
 `venv\Scripts\`.
 
-### Manual setup
+### Manual setup (macOS / Linux)
 
 ```bash
 git clone <repository-url>
 cd LunarLens
 
 python3 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+source venv/bin/activate          
 
 pip install torch torchvision     # install first; platform-specific wheels
 pip install -r requirements.txt   # pulls the pinned LightGlue commit
@@ -46,20 +46,19 @@ pip install -r requirements.txt   # pulls the pinned LightGlue commit
 streamlit run app.py
 ```
 
+### Automated Windows Setup
+
+Windows users can simply run `start.bat`. This script handles everything required for a clean clone-and-run experience:
+1. **CUDA 12.8 installation**: Installs PyTorch with `cu128` (covering the latest Blackwell architectures and older).
+2. **CUDA Verification**: Runs a real matrix multiplication kernel test. If `nvidia-smi` exists but the kernel fails (e.g., driver mismatch), it gracefully uninstalls the GPU build and falls back to a CPU-only PyTorch installation.
+3. **Cache Warming**: Downloads the 85 MB DINOv2 weights and builds the sample datasets unconditionally before launching the Streamlit app. This eliminates the long pause on the first button click.
+
 **PyTorch is installed separately and deliberately.** The correct wheel depends
-on the GPU, and `requirements.txt` cannot express that. The command above gives
-a CPU build, which works everywhere; for an NVIDIA card take the CUDA command
-for your driver from <https://pytorch.org/get-started/locally/> and run it in
-the venv instead. Nothing in the code changes — `src/config.py` detects CUDA on
-its own.
+on the GPU, and `requirements.txt` cannot express that. On Unix, the manual command above gives a CPU build, which works everywhere; for an NVIDIA card take the CUDA command for your driver from <https://pytorch.org/get-started/locally/> and run it in the venv instead. Nothing in the code changes — `src/config.py` detects CUDA on its own by launching a test kernel, falling back to MPS or CPU if it fails.
 
 **git must be on PATH.** `requirements.txt` pins LightGlue to an exact commit
 and fetches it from GitHub, so a machine without git fails at install with a
 misleading error.
-
-First launch downloads DINOv2 weights (~85 MB) and builds the real-imagery
-datasets from NASA Trek (~9 MB of stitched patches, cached to `data/real/`).
-Subsequent launches are immediate.
 
 Headless entry points:
 
