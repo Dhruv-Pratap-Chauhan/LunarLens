@@ -188,6 +188,21 @@
     </div>
   </section>
 
+  <section class="gallery" id="gallery" aria-labelledby="gallery-title">
+    <header class="section-head">
+      <div>
+        <p class="eyebrow-mono">Gallery</p>
+        <h2 id="gallery-title">Real registrations.</h2>
+      </div>
+      <p>Public NASA and JAXA imagery, registered by the engine. Drag across each pair to compare where the image was delivered with where it belongs.</p>
+      <div class="gallery-nav">
+        <button type="button" class="gallery-arrow" data-dir="-1" aria-label="Previous pair">←</button>
+        <button type="button" class="gallery-arrow" data-dir="1" aria-label="Next pair">→</button>
+      </div>
+    </header>
+    <div class="gallery-track" role="list" aria-label="Registered pairs"></div>
+  </section>
+
   <footer class="credits">
     <p>Scene data: LRO WAC global mosaic via NASA Moon Trek; LOLA stacked elevation and the LROC NAC polar controlled mosaic via LROC QuickMap. Tie-points come from a real LunarLens run on that public data. No Chandrayaan-2 imagery is included in this site.</p>
     <p>Type: Manrope (SIL Open Font License). 3D: three.js (MIT).</p>
@@ -195,5 +210,6 @@
 
   <script type="module" src="/static/js/landing.js"></script>
   <script type="module" src="/static/js/playground.js"></script>
+  <script type="module" src="/static/js/sections.js"></script>
 </body>
 </html>

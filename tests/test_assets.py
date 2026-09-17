@@ -31,3 +31,25 @@ def test_moon_normal_map_is_a_unit_normal_field():
     # And the equatorial band must actually carry relief.
     band = n[row(40): row(-40)]
     assert float(np.percentile(np.abs(band[..., 0]), 95)) > 0.08
+
+
+def test_gallery_manifest_matches_files_and_has_no_isro_imagery():
+    root = os.path.join(ROOT, "web", "assets", "gallery")
+    path = os.path.join(root, "gallery.json")
+    assert os.path.exists(path), "run tools/build_web_assets.py to bake the gallery"
+    import json
+    entries = json.load(open(path))["pairs"]
+    assert len(entries) >= 4
+    for e in entries:
+        for key in ("before", "after"):
+            f = os.path.join(root, e[key])
+            assert os.path.exists(f), f
+            w, h = Image.open(f).size
+            assert max(w, h) <= 900
+        assert e["gt_rmse"] is None or np.isfinite(e["gt_rmse"])
+        assert e["inliers"] > 0 and e["candidates"] >= e["inliers"]
+        # PRADAN products may not be redistributed: no Chandrayaan-2 product feeds
+        # the gallery. (Descriptions may still name OHRC as a comparison.)
+        text = " ".join([e["slug"], e["before"], e["after"], e.get("source_instrument", "")]).lower()
+        for banned in ("ohrc", "tmc", "iirs", "isro", "pradan", "chandrayaan"):
+            assert banned not in text, (banned, e["slug"])

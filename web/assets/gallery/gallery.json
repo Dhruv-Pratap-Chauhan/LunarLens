@@ -1,0 +1,75 @@
+{
+  "source": "Real LunarLens runs on public NASA/JAXA example pairs (flat mode, no MC Dropout).",
+  "pairs": [
+    {
+      "slug": "copernicus",
+      "name": "Copernicus \u2014 Kaguya TC to LRO WAC",
+      "badge": "Kaguya",
+      "desc": "93 km terraced crater. A JAXA Kaguya optical patch localised inside a NASA LRO global mosaic.",
+      "source_instrument": "Terrain Camera (TC)",
+      "reference_instrument": "LROC Wide Angle Camera",
+      "before": "copernicus_before.jpg",
+      "after": "copernicus_after.jpg",
+      "inliers": 254,
+      "candidates": 607,
+      "rmse_px": 1.612,
+      "gt_rmse": 4.701
+    },
+    {
+      "slug": "apollo-11",
+      "name": "Apollo 11 \u2014 LROC NAC sub-metre mosaic",
+      "badge": "LRO",
+      "desc": "Tranquility Base at 1.3 m/px \u2014 the closest available analogue to OHRC's 0.25 m detail.",
+      "source_instrument": "LROC Narrow Angle Camera",
+      "reference_instrument": "LROC Narrow Angle Camera",
+      "before": "apollo-11_before.jpg",
+      "after": "apollo-11_after.jpg",
+      "inliers": 536,
+      "candidates": 593,
+      "rmse_px": 1.302,
+      "gt_rmse": 0.574
+    },
+    {
+      "slug": "aristarchus",
+      "name": "Aristarchus \u2014 Clementine iron map to LRO WAC",
+      "badge": "Clementine",
+      "desc": "The hardest modality gap: a false-colour FeO abundance map registered onto grey optical imagery.",
+      "source_instrument": "UVVIS multispectral camera",
+      "reference_instrument": "LROC Wide Angle Camera",
+      "before": "aristarchus_before.jpg",
+      "after": "aristarchus_after.jpg",
+      "inliers": 181,
+      "candidates": 521,
+      "rmse_px": 1.875,
+      "gt_rmse": 1.262
+    },
+    {
+      "slug": "tycho",
+      "name": "Tycho \u2014 LOLA topography to LRO WAC",
+      "badge": "LRO + Kaguya",
+      "desc": "Laser-altimeter shaded relief onto camera imagery \u2014 cross-modal in the strictest sense.",
+      "source_instrument": "LOLA + Kaguya TC merged DEM",
+      "reference_instrument": "LROC Wide Angle Camera",
+      "before": "tycho_before.jpg",
+      "after": "tycho_after.jpg",
+      "inliers": 387,
+      "candidates": 557,
+      "rmse_px": 1.742,
+      "gt_rmse": 3.084
+    },
+    {
+      "slug": "marius-hills",
+      "name": "Marius Hills \u2014 volcanic dome field",
+      "badge": "Kaguya",
+      "desc": "Low-relief volcanic terrain \u2014 few sharp corners, a deliberately harder feature-matching case.",
+      "source_instrument": "Terrain Camera (TC)",
+      "reference_instrument": "LROC Wide Angle Camera",
+      "before": "marius-hills_before.jpg",
+      "after": "marius-hills_after.jpg",
+      "inliers": 673,
+      "candidates": 788,
+      "rmse_px": 1.702,
+      "gt_rmse": 3.214
+    }
+  ]
+}

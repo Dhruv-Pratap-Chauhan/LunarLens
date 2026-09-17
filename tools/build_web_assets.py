@@ -317,6 +317,77 @@ def story(meta: dict, force: bool) -> None:
          f"{payload['run']['candidates']} inliers")
 
 
+GALLERY = os.path.join(ROOT, "web", "assets", "gallery")
+
+
+def gallery(force: bool) -> None:
+    """
+    Before/after composites from real engine runs on the bundled public example
+    pairs (NASA LRO, JAXA Kaguya, Clementine). "Before" lays the source over the
+    reference as delivered; "after" lays the registered source over it. Pairs
+    from Chandrayaan-2 products are never used: PRADAN forbids redistribution.
+    """
+    out = os.path.join(GALLERY, "gallery.json")
+    if os.path.exists(out) and not force:
+        return
+    import re
+
+    from src import service
+    from src.config import REAL_DIR
+    from src.data_loader import load_image
+    from src.pipeline import LunarRegistrationPipeline
+
+    os.makedirs(GALLERY, exist_ok=True)
+    catalogue = service.load_catalogue()
+    real = catalogue.get("real") or {}
+    by_name = {g["name"]: g for g in real.get("gallery", [])}
+    isro_dir = os.path.join(REAL_DIR, "isro")
+    with contextlib.redirect_stdout(io.StringIO()):
+        pipe = LunarRegistrationPipeline()
+
+    def blend(a, b):
+        a = a.astype(np.float32); b = b.astype(np.float32)
+        img = np.clip(0.5 * a + 0.5 * b, 0, 255).astype(np.uint8)
+        h, w = img.shape[:2]
+        k = min(1.0, 900 / max(h, w))
+        return cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA) if k < 1 else img
+
+    pairs = []
+    for ex in catalogue["examples"]:
+        if ex["badge"] == "Control" or str(ex["src"]).startswith(isro_dir) or str(ex["ref"]).startswith(isro_dir):
+            continue
+        src, ref = load_image(ex["src"]), load_image(ex["ref"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = pipe.run(src, ref, save_visuals=False, enable_mc_dropout=False)
+        service.attach_ground_truth(res, ex.get("gt"))
+        rep = res["report"]
+        if res.get("homography") is None or not rep.get("inlier_match_count"):
+            _say(f"skip {ex['name']}: not registered ({res['verify_result'].get('rejection_reason')})")
+            continue
+        r = service.to_u8(res["reference_raw"])
+        naive = cv2.resize(service.to_u8(res["source_raw"]), (r.shape[1], r.shape[0]), interpolation=cv2.INTER_LINEAR)
+        warped = service.to_u8(res["warped_source"])
+        slug = re.sub(r"[^a-z0-9]+", "-", ex["name"].split(" — ")[0].lower()).strip("-")
+        _save_jpeg(blend(naive, r), os.path.join(GALLERY, f"{slug}_before.jpg"), quality=82)
+        _save_jpeg(blend(warped, r), os.path.join(GALLERY, f"{slug}_after.jpg"), quality=82)
+        g = by_name.get(ex["name"], {})
+        pairs.append({
+            "slug": slug, "name": ex["name"], "badge": ex["badge"], "desc": g.get("description", ex["desc"]),
+            "source_instrument": g.get("source", {}).get("instrument", ""),
+            "reference_instrument": g.get("reference", {}).get("instrument", ""),
+            "before": f"{slug}_before.jpg", "after": f"{slug}_after.jpg",
+            "inliers": int(rep["inlier_match_count"]), "candidates": int(rep["total_matches"]),
+            "rmse_px": round(float(rep["rmse"]), 3),
+            "gt_rmse": round(float(rep["gt_rmse"]), 3) if "gt_rmse" in rep else None,
+        })
+        _say(f"{slug}: {rep['inlier_match_count']}/{rep['total_matches']} inliers, "
+             f"GT {rep.get('gt_rmse', float('nan')):.2f} px")
+    with open(out, "w") as fh:
+        json.dump({"source": "Real LunarLens runs on public NASA/JAXA example pairs (flat mode, no MC Dropout).",
+                   "pairs": pairs}, fh, indent=2)
+    _say(f"{os.path.relpath(out, ROOT)}  {len(pairs)} pairs")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--force", action="store_true", help="rebuild everything")
@@ -327,6 +398,7 @@ def main() -> None:
     print("relief"); relief(args.force)
     print("pole"); meta = pole(args.force)
     print("story"); story(meta, args.force)
+    print("gallery"); gallery(args.force)
     total = sum(os.path.getsize(os.path.join(LUNAR, f)) for f in os.listdir(LUNAR))
     print(f"lunar assets: {total / 1024 / 1024:.2f} MB")
 
