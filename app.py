@@ -777,11 +777,25 @@ def local_product_control():
     basemap is fetched. Any element may be None.
     """
     products = _local_products()
-    if not products:
-        return None, None, None, None
 
+    # Always shown: an empty scan says where it looked and offers to look again,
+    # rather than making the feature vanish until a bundle is downloaded.
     with st.expander(f"Read from a local PDS4 product "
-                     f"({len(products)} found on this machine)", expanded=False):
+                     f"({len(products)} found on this machine)",
+                     expanded=st.session_state.pop("lp_rescanned", False)):
+        if st.button("Scan again", key="lp_rescan"):
+            _local_products.clear()
+            for k in ("lp_loaded", "lp_basemap", "m3_results", "m3_fetched_grid"):
+                st.session_state.pop(k, None)
+            st.session_state["lp_rescanned"] = True    # keep the panel open to show the result
+            st.rerun()
+        if not products:
+            from src.service import PRODUCT_HELP, product_search
+            search = product_search()
+            st.caption(f"No PDS4 products found. Scanned "
+                       f"{' and '.join(f'`{d}`' for d in search['dirs'])}, up to "
+                       f"{search['max_depth']} folders deep. {PRODUCT_HELP}")
+            return None, None, None, None
         try:
             from src.geotiff_io import HAVE_RASTERIO, probe, read_planetary, status
             if not HAVE_RASTERIO:

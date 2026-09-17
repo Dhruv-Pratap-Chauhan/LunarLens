@@ -633,8 +633,7 @@ function buildProductPanel(reg, onChange) {
       mount(body,
         h("p", { class: "caption" }, ...rich(
           `No PDS4 products found. Scanned ${search.dirs.map((d) => `\`${d}\``).join(" and ")}, up to ${search.max_depth} folders deep. ` +
-          "A product is a `.xml` label with its data file (`.img`, `.qub`, `.cub` or `.dat`) beside it — for example a " +
-          "Chandrayaan-2 OHRC, TMC-2 or IIRS bundle downloaded from PRADAN and unzipped into one of those folders.")),
+          (search.help || ""))),
         h("div", { class: "actions" }, scanButton("Scan again", "pill pill-small")));
       return;
     }

@@ -260,6 +260,31 @@ def rmse_tier(rmse: float) -> dict:
 
 # ── geography ───────────────────────────────────────────────────────────────
 
+def product_search() -> dict:
+    """
+    Where the local product scan looks, written the way a person would say it:
+    project-relative or under ~, never an absolute home path.
+    """
+    from src.config import PRODUCT_SCAN_MAX_DEPTH, PRODUCT_SEARCH_DIRS
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    home = os.path.expanduser("~")
+
+    def show(path: str) -> str:
+        path = os.path.abspath(os.path.expanduser(path))
+        if path == root or path.startswith(root + os.sep):
+            return os.path.relpath(path, root) + "/"
+        if path == home or path.startswith(home + os.sep):
+            return "~" + path[len(home):] + "/"
+        return path + "/"
+
+    return {"dirs": [show(d) for d in PRODUCT_SEARCH_DIRS], "max_depth": PRODUCT_SCAN_MAX_DEPTH}
+
+
+PRODUCT_HELP = ("A product is a `.xml` label with its data file (`.img`, `.qub`, `.cub` or `.dat`) "
+                "beside it — for example a Chandrayaan-2 OHRC, TMC-2 or IIRS bundle downloaded from "
+                "PRADAN and unzipped into one of those folders.")
+
+
 def reference_grid(ref_meta: dict | None, size_px) -> dict | None:
     """Equirectangular geotransform for a Trek patch that declares a bbox."""
     try:
