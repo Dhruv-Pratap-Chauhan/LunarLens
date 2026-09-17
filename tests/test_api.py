@@ -95,6 +95,9 @@ def test_health_reports_cpu_defaults_and_ranges(make_client):
     assert h["defaults"]["enable_mc_dropout"] is False
     assert h["ranges"]["clahe_clip"]["max"] == 6.0
     assert h["product_options"]["margins"] == [2.0, 3.0, 4.0, 5.0]
+    # Where the device scan looks, shown without absolute home or project paths.
+    assert h["product_search"]["dirs"] == ["data/real/isro/", "~/Downloads/"]
+    assert h["product_search"]["max_depth"] == 6
 
 
 def test_datasets_never_expose_server_paths(make_client, tmp_path):

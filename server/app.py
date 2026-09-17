@@ -35,6 +35,22 @@ def _png(img: np.ndarray, cache: dict | None = None, key: str | None = None) -> 
     return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
+def _product_search() -> dict:
+    """Where the product scan looks, written the way a person would say it."""
+    from src.config import PRODUCT_SCAN_MAX_DEPTH, PRODUCT_SEARCH_DIRS
+    home = os.path.expanduser("~")
+
+    def show(path: str) -> str:
+        path = os.path.abspath(os.path.expanduser(path))
+        if path == ROOT or path.startswith(ROOT + os.sep):
+            return os.path.relpath(path, ROOT) + "/"
+        if path == home or path.startswith(home + os.sep):
+            return "~" + path[len(home):] + "/"
+        return path + "/"
+
+    return {"dirs": [show(d) for d in PRODUCT_SEARCH_DIRS], "max_depth": PRODUCT_SCAN_MAX_DEPTH}
+
+
 class WindowRequest(BaseModel):
     line: int
     sample: int
@@ -85,6 +101,7 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
             "product_options": {"window_sizes": list(service.WINDOW_SIZES),
                                 "margins": list(service.BASEMAP_MARGINS),
                                 "zooms": list(service.BASEMAP_ZOOMS)},
+            "product_search": _product_search(),
             "uptime_seconds": round(__import__("time").time() - engine.started, 1),
         }
 

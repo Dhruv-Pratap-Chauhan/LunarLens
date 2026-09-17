@@ -506,7 +506,7 @@ function buildRegister() {
     return zone;
   };
 
-  const productPanel = state.products && state.products.length ? buildProductPanel(reg, () => refresh()) : null;
+  const productPanel = buildProductPanel(reg, () => refresh());
 
   mount(el,
     header("03", "Register any pair", ...rich("Upload a **moving** image and a **fixed** reference — any lunar imagery, any sensor, any lighting — " +
@@ -599,154 +599,191 @@ function buildRegister() {
   refresh();
 }
 
+// Always shown, like a device scan should be: when nothing is found it says
+// where it looked and offers to look again, instead of silently disappearing.
 function buildProductPanel(reg, onChange) {
-  const products = state.products;
   const opts = state.health.product_options;
+  const search = state.health.product_search || { dirs: [], max_depth: 6 };
   const body = h("div", { class: "disclosure-body" });
-  const panel = h("details", { class: "disclosure" },
-    h("summary", {}, `Read from a local PDS4 product (${products.length} found on this machine)`), body);
+  const summary = h("summary", {});
+  const panel = h("details", { class: "disclosure" }, summary, body);
 
-  const select = h("select", { id: "lp-product" }, products.map((p) =>
-    h("option", { value: String(p.index) }, `${p.name}  (${(p.size_bytes / 1e9).toFixed(2)} GB)`)));
-  const productInfo = h("div", {});
-  const windowSlot = h("div", {});
-  const basemapSlot = h("div", {});
-
-  const clearProduct = () => {
-    reg.window = null;
-    reg.basemap = null;
-    clear(windowSlot);
-    clear(basemapSlot);
-    onChange();
+  const scanButton = (label, cls) => {
+    const btn = h("button", { type: "button", class: cls }, cls.includes("pill") ? h("span", {}, label) : label);
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        state.products = await getJSON("/api/products?refresh=true");
+      } catch (e) {
+        body.append(note("error", `Could not scan for products: ${e.message}`));
+        btn.disabled = false;
+        return;
+      }
+      reg.product = reg.window = reg.basemap = null;
+      onChange();
+      populate();
+    });
+    return btn;
   };
 
-  function renderProduct() {
-    const p = products[Number(select.value)];
-    reg.product = p;
-    const bands = p.count > 1 ? ` · ${p.count} bands` : "";
-    const band = h("input", { type: "number", min: "1", max: String(p.count), step: "1", value: "1", id: "lp-band" });
-    const line = h("input", { type: "number", min: "0", max: String(p.height - 1), step: "1000", value: String(Math.min(31260, Math.floor(p.height / 2))), id: "lp-line" });
-    const samp = h("input", { type: "number", min: "0", max: String(p.width - 1), step: "500", value: String(Math.floor(p.width / 2)), id: "lp-samp" });
-    const size = h("select", { id: "lp-size" }, opts.window_sizes.map((s) => h("option", { value: String(s), selected: s === 4096 }, String(s))));
-    const range = h("p", { class: "caption" });
-    const clampInt = (input, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(input.value) || 0)));
-    const updateRange = () => {
-      const sz = Math.min(Number(size.value), p.width, p.height);   // the server clips the same way
-      const half = Math.floor(sz / 2);
-      const line0 = Math.max(0, Math.min(p.height - sz, clampInt(line, 0, p.height - 1) - half));
-      const samp0 = Math.max(0, Math.min(p.width - sz, clampInt(samp, 0, p.width - 1) - half));
-      range.textContent = `lines ${line0}–${line0 + sz}, samples ${samp0}–${samp0 + sz} — ` +
-        `${(sz * sz / 1e6).toFixed(1)} Mpx, ${((sz * sz) / (p.width * p.height) * 100).toFixed(2)}% of the strip`;
-    };
-    [line, samp, size].forEach((i) => i.addEventListener("input", updateRange));
-    updateRange();
-
-    const read = h("button", { type: "button", class: "pill pill-small" }, h("span", {}, "Read window as source"));
-    read.addEventListener("click", async () => {
-      read.disabled = true;
-      mount(windowSlot, note("info", h("span", { class: "spinner", "aria-hidden": "true" }), "Reading window…"));
-      try {
-        const w = await postJSON(`/api/products/${p.index}/window`, {
-          line: clampInt(line, 0, p.height - 1), sample: clampInt(samp, 0, p.width - 1),
-          size: Number(size.value), band: p.count > 1 ? clampInt(band, 1, p.count) : 1,
-        });
-        reg.window = { ...w, name: p.name };
-        reg.basemap = null;
-        renderWindow(p);
-        onChange();
-      } catch (e) {
-        mount(windowSlot, note("error", `Could not read that product: ${e.message}`));
-      } finally {
-        read.disabled = false;
-      }
-    });
-
-    mount(productInfo,
-      h("p", { class: "caption" }, `${p.driver} · ${p.width} x ${p.height} ${p.dtype}${bands} · ${Math.round(p.megapixels)} megapixels · read windowed, the file is never loaded whole`),
-      p.count > 1 && h("p", { class: "caption" }, `This product is a spectral cube with ${p.count} bands. Registration matches on one band at a time — pick the one to use.`),
-      p.count > 1 && h("label", { class: "field field-inline", for: "lp-band" }, h("span", { class: "field-label" }, "Band"), band),
-      h("div", { class: "row3" },
-        h("label", { class: "field", for: "lp-line" }, h("span", { class: "field-label" }, "Centre line"), line),
-        h("label", { class: "field", for: "lp-samp" }, h("span", { class: "field-label" }, "Centre sample"), samp),
-        h("label", { class: "field", for: "lp-size" }, h("span", { class: "field-label" }, "Window (px)"), size)),
-      range,
-      h("div", { class: "actions" }, read));
-  }
-
-  function renderWindow(p) {
-    const w = reg.window;
-    const clearBtn = h("button", { type: "button", class: "ghost", onclick: clearProduct }, "Clear");
-    mount(windowSlot,
-      note("success", ...rich(`Read ${w.size} x ${w.size} from \`${w.name}\` in ${w.read_ms} ms — ${w.megabytes.toFixed(1)} MB of a ${w.product_gigabytes.toFixed(2)} GB product.`)),
-      h("div", { class: "actions" }, clearBtn));
-    renderBasemap(p);
-  }
-
-  function renderBasemap(p) {
-    if (!p.has_geometry) {
-      mount(basemapSlot, h("p", { class: "caption" }, "This bundle shipped no geometry table, so the basemap cannot be located automatically — upload a reference above instead."));
+  function populate() {
+    const products = state.products || [];
+    summary.textContent = `Read from a local PDS4 product (${products.length} found on this machine)`;
+    if (!products.length) {
+      mount(body,
+        h("p", { class: "caption" }, ...rich(
+          `No PDS4 products found. Scanned ${search.dirs.map((d) => `\`${d}\``).join(" and ")}, up to ${search.max_depth} folders deep. ` +
+          "A product is a `.xml` label with its data file (`.img`, `.qub`, `.cub` or `.dat`) beside it — for example a " +
+          "Chandrayaan-2 OHRC, TMC-2 or IIRS bundle downloaded from PRADAN and unzipped into one of those folders.")),
+        h("div", { class: "actions" }, scanButton("Scan again", "pill pill-small")));
       return;
     }
-    let margin = 3.0, zoom = 12;
-    const advisory = h("div", {});
-    const status = h("div", {});
-    const updateAdvisory = async () => {
-      try {
-        const a = await getJSON(`/api/products/${p.index}/advisory?window_id=${encodeURIComponent(reg.window.window_id)}&margin=${margin}`);
-        const msg = `Fetches ${a.basemap_km.toFixed(2)} km of basemap around a ${(a.footprint_m / 1000).toFixed(2)} km source — holds the source fully inside for up to **${Math.round(a.tolerance_m)} m** of position error.`;
-        const pct = Math.round(a.overlap * 100);
-        if (a.warn) {
-          mount(advisory, note("warn", ...rich(`${msg} This strip's error is **${Math.round(a.bias_m)} m**, which would leave only **${pct}%** of the source overlapping the basemap. Measured: 23% is rejected, 73% registers. Raise the margin.`)));
-        } else {
-          mount(advisory, h("p", { class: "caption" }, ...rich(`${msg} At this strip's ${Math.round(a.bias_m)} m error that leaves ${pct}% of the source overlapping.`)));
-        }
-      } catch {
-        clear(advisory);   // an advisory must never block the fetch
-      }
+
+    const select = h("select", { id: "lp-product" }, products.map((p) =>
+      h("option", { value: String(p.index) }, `${p.name}  (${(p.size_bytes / 1e9).toFixed(2)} GB)`)));
+    const productInfo = h("div", {});
+    const windowSlot = h("div", {});
+    const basemapSlot = h("div", {});
+
+    const clearProduct = () => {
+      reg.window = null;
+      reg.basemap = null;
+      clear(windowSlot);
+      clear(basemapSlot);
+      onChange();
     };
-    const marginSeg = segmented(opts.margins.map((m) => ({ value: m, label: `${m.toFixed(1)}×` })), margin, (v) => { margin = v; updateAdvisory(); }, "Footprint margin");
-    const zoomSel = h("select", { id: "lp-zoom" }, opts.zooms.map((z) =>
-      h("option", { value: String(z), selected: z === zoom }, `z=${z} (${((2 * 931070) / (2 ** z * 256)).toFixed(2)} m/px)`)));
-    zoomSel.addEventListener("change", () => { zoom = Number(zoomSel.value); });
 
-    const fetchBtn = h("button", { type: "button", class: "pill pill-small" }, h("span", {}, "Fetch LROC NAC controlled basemap"));
-    fetchBtn.addEventListener("click", async () => {
-      fetchBtn.disabled = true;
-      mount(status, note("info", h("span", { class: "spinner", "aria-hidden": "true" }), "Fetching tiles from LROC QuickMap…"));
-      try {
-        const b = await postJSON(`/api/products/${p.index}/basemap`, { window_id: reg.window.window_id, margin, zoom });
-        reg.basemap = b;
-        mount(status, note("success", ...rich(
-          `LROC NAC 1 m Polar Average **Controlled** Mosaic — ${b.px}x${b.px} at ${b.res_m.toFixed(3)} m/px, tiles ${b.tiles}, ` +
-          `${Math.round(b.valid * 100)}% valid. Window centre ${Math.abs(b.lat).toFixed(3)}°S ${b.lon.toFixed(3)}°E, ` +
-          `source ${(b.footprint_m / 1000).toFixed(2)} km at ${b.gsd_source.toFixed(3)} m/px → scale ratio ${(b.res_m / b.gsd_source).toFixed(2)}x.`)));
-        onChange();
-      } catch (e) {
-        mount(status, note("error", `Could not fetch the basemap: ${e.message}`));
-      } finally {
-        fetchBtn.disabled = false;
+    function renderProduct() {
+      const p = products[Number(select.value)];
+      reg.product = p;
+      const bands = p.count > 1 ? ` · ${p.count} bands` : "";
+      const band = h("input", { type: "number", min: "1", max: String(p.count), step: "1", value: "1", id: "lp-band" });
+      const line = h("input", { type: "number", min: "0", max: String(p.height - 1), step: "1000", value: String(Math.min(31260, Math.floor(p.height / 2))), id: "lp-line" });
+      const samp = h("input", { type: "number", min: "0", max: String(p.width - 1), step: "500", value: String(Math.floor(p.width / 2)), id: "lp-samp" });
+      const size = h("select", { id: "lp-size" }, opts.window_sizes.map((s) => h("option", { value: String(s), selected: s === 4096 }, String(s))));
+      const range = h("p", { class: "caption" });
+      const clampInt = (input, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(input.value) || 0)));
+      const updateRange = () => {
+        const sz = Math.min(Number(size.value), p.width, p.height);   // the server clips the same way
+        const half = Math.floor(sz / 2);
+        const line0 = Math.max(0, Math.min(p.height - sz, clampInt(line, 0, p.height - 1) - half));
+        const samp0 = Math.max(0, Math.min(p.width - sz, clampInt(samp, 0, p.width - 1) - half));
+        range.textContent = `lines ${line0}–${line0 + sz}, samples ${samp0}–${samp0 + sz} — ` +
+          `${(sz * sz / 1e6).toFixed(1)} Mpx, ${((sz * sz) / (p.width * p.height) * 100).toFixed(2)}% of the strip`;
+      };
+      [line, samp, size].forEach((i) => i.addEventListener("input", updateRange));
+      updateRange();
+
+      const read = h("button", { type: "button", class: "pill pill-small" }, h("span", {}, "Read window as source"));
+      read.addEventListener("click", async () => {
+        read.disabled = true;
+        mount(windowSlot, note("info", h("span", { class: "spinner", "aria-hidden": "true" }), "Reading window…"));
+        try {
+          const w = await postJSON(`/api/products/${p.index}/window`, {
+            line: clampInt(line, 0, p.height - 1), sample: clampInt(samp, 0, p.width - 1),
+            size: Number(size.value), band: p.count > 1 ? clampInt(band, 1, p.count) : 1,
+          });
+          reg.window = { ...w, name: p.name };
+          reg.basemap = null;
+          renderWindow(p);
+          onChange();
+        } catch (e) {
+          mount(windowSlot, note("error", `Could not read that product: ${e.message}`));
+        } finally {
+          read.disabled = false;
+        }
+      });
+
+      mount(productInfo,
+        h("p", { class: "caption" }, `${p.driver} · ${p.width} x ${p.height} ${p.dtype}${bands} · ${Math.round(p.megapixels)} megapixels · read windowed, the file is never loaded whole`),
+        p.count > 1 && h("p", { class: "caption" }, `This product is a spectral cube with ${p.count} bands. Registration matches on one band at a time — pick the one to use.`),
+        p.count > 1 && h("label", { class: "field field-inline", for: "lp-band" }, h("span", { class: "field-label" }, "Band"), band),
+        h("div", { class: "row3" },
+          h("label", { class: "field", for: "lp-line" }, h("span", { class: "field-label" }, "Centre line"), line),
+          h("label", { class: "field", for: "lp-samp" }, h("span", { class: "field-label" }, "Centre sample"), samp),
+          h("label", { class: "field", for: "lp-size" }, h("span", { class: "field-label" }, "Window (px)"), size)),
+        range,
+        h("div", { class: "actions" }, read));
+    }
+
+    function renderWindow(p) {
+      const w = reg.window;
+      const clearBtn = h("button", { type: "button", class: "ghost", onclick: clearProduct }, "Clear");
+      mount(windowSlot,
+        note("success", ...rich(`Read ${w.size} x ${w.size} from \`${w.name}\` in ${w.read_ms} ms — ${w.megabytes.toFixed(1)} MB of a ${w.product_gigabytes.toFixed(2)} GB product.`)),
+        h("div", { class: "actions" }, clearBtn));
+      renderBasemap(p);
+    }
+
+    function renderBasemap(p) {
+      if (!p.has_geometry) {
+        mount(basemapSlot, h("p", { class: "caption" }, "This bundle shipped no geometry table, so the basemap cannot be located automatically — upload a reference above instead."));
+        return;
       }
-    });
+      let margin = 3.0, zoom = 12;
+      const advisory = h("div", {});
+      const status = h("div", {});
+      const updateAdvisory = async () => {
+        try {
+          const a = await getJSON(`/api/products/${p.index}/advisory?window_id=${encodeURIComponent(reg.window.window_id)}&margin=${margin}`);
+          const msg = `Fetches ${a.basemap_km.toFixed(2)} km of basemap around a ${(a.footprint_m / 1000).toFixed(2)} km source — holds the source fully inside for up to **${Math.round(a.tolerance_m)} m** of position error.`;
+          const pct = Math.round(a.overlap * 100);
+          if (a.warn) {
+            mount(advisory, note("warn", ...rich(`${msg} This strip's error is **${Math.round(a.bias_m)} m**, which would leave only **${pct}%** of the source overlapping the basemap. Measured: 23% is rejected, 73% registers. Raise the margin.`)));
+          } else {
+            mount(advisory, h("p", { class: "caption" }, ...rich(`${msg} At this strip's ${Math.round(a.bias_m)} m error that leaves ${pct}% of the source overlapping.`)));
+          }
+        } catch {
+          clear(advisory);   // an advisory must never block the fetch
+        }
+      };
+      const marginSeg = segmented(opts.margins.map((m) => ({ value: m, label: `${m.toFixed(1)}×` })), margin, (v) => { margin = v; updateAdvisory(); }, "Footprint margin");
+      const zoomSel = h("select", { id: "lp-zoom" }, opts.zooms.map((z) =>
+        h("option", { value: String(z), selected: z === zoom }, `z=${z} (${((2 * 931070) / (2 ** z * 256)).toFixed(2)} m/px)`)));
+      zoomSel.addEventListener("change", () => { zoom = Number(zoomSel.value); });
 
-    mount(basemapSlot,
-      h("h3", { class: "block-title" }, "Reference basemap"),
-      h("div", { class: "row2" },
-        h("div", { class: "field" },
-          h("span", { class: "field-label" }, "Footprint margin"),
-          marginSeg,
-          h("p", { class: "help-inline" }, "Multiple of the source footprint to fetch. Predicted-orbit georeferencing can be off by over a kilometre and the source must land inside the reference — but too wide also fails, by giving the matcher room to lock onto the wrong ground.")),
-        h("label", { class: "field", for: "lp-zoom" }, h("span", { class: "field-label" }, "Basemap detail"), zoomSel)),
-      advisory,
-      h("div", { class: "actions" }, fetchBtn),
-      status);
-    updateAdvisory();
+      const fetchBtn = h("button", { type: "button", class: "pill pill-small" }, h("span", {}, "Fetch LROC NAC controlled basemap"));
+      fetchBtn.addEventListener("click", async () => {
+        fetchBtn.disabled = true;
+        mount(status, note("info", h("span", { class: "spinner", "aria-hidden": "true" }), "Fetching tiles from LROC QuickMap…"));
+        try {
+          const b = await postJSON(`/api/products/${p.index}/basemap`, { window_id: reg.window.window_id, margin, zoom });
+          reg.basemap = b;
+          mount(status, note("success", ...rich(
+            `LROC NAC 1 m Polar Average **Controlled** Mosaic — ${b.px}x${b.px} at ${b.res_m.toFixed(3)} m/px, tiles ${b.tiles}, ` +
+            `${Math.round(b.valid * 100)}% valid. Window centre ${Math.abs(b.lat).toFixed(3)}°S ${b.lon.toFixed(3)}°E, ` +
+            `source ${(b.footprint_m / 1000).toFixed(2)} km at ${b.gsd_source.toFixed(3)} m/px → scale ratio ${(b.res_m / b.gsd_source).toFixed(2)}x.`)));
+          onChange();
+        } catch (e) {
+          mount(status, note("error", `Could not fetch the basemap: ${e.message}`));
+        } finally {
+          fetchBtn.disabled = false;
+        }
+      });
+
+      mount(basemapSlot,
+        h("h3", { class: "block-title" }, "Reference basemap"),
+        h("div", { class: "row2" },
+          h("div", { class: "field" },
+            h("span", { class: "field-label" }, "Footprint margin"),
+            marginSeg,
+            h("p", { class: "help-inline" }, "Multiple of the source footprint to fetch. Predicted-orbit georeferencing can be off by over a kilometre and the source must land inside the reference — but too wide also fails, by giving the matcher room to lock onto the wrong ground.")),
+          h("label", { class: "field", for: "lp-zoom" }, h("span", { class: "field-label" }, "Basemap detail"), zoomSel)),
+        advisory,
+        h("div", { class: "actions" }, fetchBtn),
+        status);
+      updateAdvisory();
+    }
+
+    select.addEventListener("change", () => { clearProduct(); renderProduct(); });
+    mount(body,
+      h("label", { class: "field", for: "lp-product" }, h("span", { class: "field-label" }, "Product"), select),
+      productInfo, windowSlot, basemapSlot,
+      h("div", { class: "actions" }, scanButton("Scan again", "ghost")));
+    renderProduct();
   }
 
-  select.addEventListener("change", () => { clearProduct(); renderProduct(); });
-  mount(body,
-    h("label", { class: "field", for: "lp-product" }, h("span", { class: "field-label" }, "Product"), select),
-    productInfo, windowSlot, basemapSlot);
-  renderProduct();
+  populate();
   return panel;
 }
 
