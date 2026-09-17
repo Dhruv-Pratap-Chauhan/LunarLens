@@ -11,8 +11,30 @@
   <link rel="modulepreload" href="/static/vendor/three.module.min.js">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/landing.css">
+  <script>
+    // Decide before first paint whether the first-visit intro plays, so the
+    // hero never flashes in and then waits.
+    try {
+      if (!localStorage.getItem("ll-intro-seen") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        document.documentElement.classList.add("intro-pending");
+      }
+    } catch (e) { /* storage blocked: no intro */ }
+  </script>
 </head>
 <body class="landing">
+
+  <div class="intro" role="presentation">
+    <div class="intro-lock">
+      <svg class="intro-reticle" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="62" />
+        <circle class="intro-ring-outer" cx="100" cy="100" r="88" />
+        <path d="M100 8 V52 M100 148 V192 M8 100 H52 M148 100 H192" />
+        <path class="intro-ticks" d="M100 30 v8 M100 162 v8 M30 100 h8 M162 100 h8" />
+      </svg>
+      <p class="intro-status"><span class="intro-acquiring">Acquiring</span><span class="intro-locked">Locked</span></p>
+    </div>
+    <button type="button" class="intro-skip">Skip intro</button>
+  </div>
 
   <!-- Full-bleed stage behind everything: WebGL when available, still frames otherwise. -->
   <div class="plate" aria-hidden="true">

@@ -1,6 +1,7 @@
 // Landing: scroll drives the 3D story; the burger menu follows the template.
 
 import { createScene, webglAvailable } from "./scene.js";
+import { playIntro } from "./intro.js";
 
 const root = document.documentElement;
 const body = document.body;
@@ -42,6 +43,7 @@ const scene = !reduce.matches && webglAvailable()
   })
   : null;
 body.classList.add(scene ? "has-webgl" : "no-webgl");
+playIntro({ scene, ready: scene ? scene.ready : null });
 
 // ── scroll → progress ─────────────────────────────────────────────────────
 // Chapter positions in document coordinates, measured once per layout change

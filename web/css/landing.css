@@ -418,3 +418,53 @@ body::after {
   :root { --m: min(calc(100vw / 860), calc(100vh / 760), 1.25px); }
   .readout { grid-template-columns: repeat(3, auto); justify-content: start; gap: calc(40 * var(--m)); }
 }
+
+/* ── first-visit intro ─────────────────────────────────────────────────── */
+
+.intro { display: none; }
+.intro-pending .intro {
+  position: fixed; inset: 0; z-index: 40; display: block; pointer-events: none;
+  visibility: visible; opacity: 1; transition: opacity .6s var(--ease), visibility .6s;
+}
+.intro-done .intro { opacity: 0; visibility: hidden; }
+
+/* Hold the hero's entrance until the intro hands over. */
+.intro-pending:not(.intro-done) :is(.capsule, .chip, .headline .line-inner, .sub, .hero .pill-cta, .hero .ghost, .readout) {
+  animation-play-state: paused;
+}
+.intro-pending:not(.intro-done) .plate-canvas { transition-duration: .9s; }
+
+.intro-lock {
+  position: absolute; left: 74.7%; top: 49%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 18px;
+}
+.intro-reticle { width: calc(250 * var(--u)); height: calc(250 * var(--u)); overflow: visible; opacity: 0; }
+.intro-reticle circle, .intro-reticle path { fill: none; stroke: var(--verified); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.intro-reticle .intro-ring-outer { stroke-dasharray: 4 7; opacity: .6; }
+.intro-status {
+  margin: 0; position: relative; height: 14px; width: 120px; text-align: center;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .24em; text-transform: uppercase; color: var(--verified);
+}
+.intro-status span { position: absolute; inset: 0; opacity: 0; }
+
+.intro-skip {
+  position: absolute; right: calc(34 * var(--u)); bottom: calc(30 * var(--u)); pointer-events: auto;
+  background: none; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; cursor: pointer;
+  padding: 7px 14px; font: 500 12px var(--font); color: var(--nav);
+  opacity: 0; animation: statusOn .6s var(--ease) .6s forwards;
+}
+.intro-skip:hover { color: var(--ink); border-color: rgba(255,255,255,.4); }
+
+.intro-play .intro-reticle { animation: reticleIn 1.1s cubic-bezier(.34, 1.56, .64, 1) .7s forwards, reticleOut .5s var(--ease) 2.1s forwards; }
+.intro-play .intro-ring-outer { transform-origin: 100px 100px; animation: spin 2.4s linear .7s infinite; }
+.intro-play .intro-acquiring { animation: statusOn .3s ease .8s forwards, statusOff .2s ease 1.55s forwards; }
+.intro-play .intro-locked { animation: statusOn .25s ease 1.6s forwards, statusOff .4s ease 2.1s forwards; }
+@keyframes reticleIn { from { opacity: 0; transform: scale(1.9) rotate(-30deg); } to { opacity: 1; transform: none; } }
+@keyframes reticleOut { to { opacity: 0; transform: scale(.92); } }
+@keyframes statusOn { to { opacity: 1; } }
+@keyframes statusOff { to { opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-aspect-ratio: 11/10) {
+  .intro-lock { left: 50%; top: 42%; }
+}

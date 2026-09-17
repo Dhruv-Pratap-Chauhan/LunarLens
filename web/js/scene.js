@@ -314,6 +314,7 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
   let width = 0, height = 0, running = true, raf = 0, last = performance.now(), clock = startClock;
   let leaveStart = 0, leaveDuration = 0, leaveDone = null, leaveT = 0;
   let lockAnchor = new THREE.Vector3(), lockOpacity = 0, lockKey = "";
+  let introT = 1;
   let dirty = true, shadowKey = "", lastRender = 0, frameEma = 16.7, sinceResolutionChange = 0, poleSeen = false, renderedLast = false;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -352,7 +353,9 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
     const turn = smooth(0.55, 1.95, p);
     const gx = wide ? lerp(0.92, 0.5, turn) : 0;
     const gy = wide ? 0 : lerp(-0.62, -0.35, turn);
-    globePivot.position.set(gx, gy, 0);
+    // First-visit intro: the Moon rises into place and the stars fade in.
+    const rise = 1 - (1 - introT) ** 3;
+    globePivot.position.set(gx, gy - 0.9 * (1 - rise), 0);
     globePivot.rotation.x = lerp(0.12, -1.32, turn);
     globe.rotation.y = clock * 0.035 + 0.6;
     const dive = smooth(1.7, 2.3, p);
@@ -453,7 +456,7 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
       camLook.copy(globeLook);
     }
 
-    stars.material.opacity = (story ? 0.85 : 0.5) * lerp(1, 0.3, terrainBlend);
+    stars.material.opacity = (story ? 0.85 : 0.5) * lerp(1, 0.3, terrainBlend) * smooth(0, 0.35, introT);
 
     const par = still ? 0 : (story ? lerp(0.08, 0.025, terrainBlend) : 0.05);
     camera.position.set(camPos.x + pointer.sx * par, camPos.y - pointer.sy * par * 0.7, camPos.z);
@@ -544,6 +547,8 @@ export function createScene(canvas, { mode = "story", onReady, onLock, startCloc
   return {
     ready,
     setProgress(p) { target = Math.max(0, Math.min(7, p)); },
+    /** Intro progress 0..1: 0 hides the stars and holds the Moon below its place. */
+    intro(t) { introT = Math.max(0, Math.min(1, t)); dirty = true; },
     /** Globe rotation clock, so the next page can continue the same turn. */
     clock: () => clock,
     /** Push the camera in over `ms`; resolves when done (immediately if reduced motion). */
