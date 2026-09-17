@@ -1,0 +1,21 @@
+{
+  "source": "LOLA stacked elevation (qts_demstack) and LROC NAC Polar Average Controlled Mosaic (lnpole_avg) via LROC QuickMap; public NASA data",
+  "scene_m": 6000.0,
+  "grid": 257,
+  "height_min_m": 4631.5302734375,
+  "height_max_m": 4994.591796875,
+  "true_uv": [
+    0.4745,
+    0.6081666666666666
+  ],
+  "nominal_uv": [
+    0.5255,
+    0.3918333333333333
+  ],
+  "strip_m": 1052.0,
+  "correction_m": 1333.5816435449312,
+  "true_lonlat": [
+    25.971,
+    -85.1127
+  ]
+}
