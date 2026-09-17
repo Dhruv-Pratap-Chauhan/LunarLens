@@ -404,6 +404,23 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
 
     # ── site ────────────────────────────────────────────────────────────────
 
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots():
+        body = ("User-agent: *\n"
+                "Allow: /\n"
+                "Disallow: /api/\n"
+                "Disallow: /app\n"
+                "Sitemap: https://lunarlens.online/sitemap.xml\n")
+        return Response(body, media_type="text/plain")
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    def sitemap():
+        body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                "  <url><loc>https://lunarlens.online/</loc><changefreq>monthly</changefreq></url>\n"
+                "</urlset>\n")
+        return Response(body, media_type="application/xml")
+
     @app.get("/site.webmanifest", include_in_schema=False)
     def manifest():
         return FileResponse(os.path.join(WEB, "site.webmanifest"), media_type="application/manifest+json")

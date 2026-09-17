@@ -218,6 +218,29 @@ def test_brand_kit_is_served(make_client):
     assert og.status_code == 200 and _Image.open(_io.BytesIO(og.content)).size == (1200, 630)
 
 
+def test_landing_has_search_and_share_metadata(make_client):
+    import json as _json
+    import re
+    client, _ = make_client()
+    html = client.get("/").text
+    title = re.search(r"<title>(.*?)</title>", html).group(1)
+    assert "lunar image registration" in title.lower() and 30 <= len(title) <= 60
+    desc = re.search(r'<meta name="description" content="([^"]+)"', html).group(1)
+    assert 140 <= len(desc) <= 160
+    for prop in ('property="og:title"', 'property="og:description"', 'property="og:url"',
+                 'name="twitter:card" content="summary_large_image"', 'rel="canonical" href="https://lunarlens.online/"'):
+        assert prop in html, prop
+    assert re.search(r'property="og:image" content="https://lunarlens.online/static/brand/og-image.png"', html)
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+    assert len(blocks) == 1 and _json.loads(blocks[0])["@type"] == "WebApplication"
+    app_html = client.get("/app").text
+    assert '<meta name="robots" content="noindex' in app_html
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200 and "User-agent: *" in robots.text and "Sitemap: https://lunarlens.online/sitemap.xml" in robots.text
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200 and "<loc>https://lunarlens.online/</loc>" in sitemap.text
+
+
 def test_site_pages_are_served(make_client):
     client, _ = make_client()
     assert client.get("/").status_code == 200
