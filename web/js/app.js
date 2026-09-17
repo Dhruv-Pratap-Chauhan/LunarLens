@@ -6,6 +6,7 @@ import { createScene, webglAvailable } from "./scene.js";
 import { ApiError, getJSON, postJSON, runJob } from "./api.js";
 import { renderResults } from "./results.js";
 import { progressRing } from "./ring.js";
+import { createPalette } from "./palette.js";
 import { h, mount, clear, rich, fx, note, figure, table, loadImage, pixels, segmented, toast } from "./ui.js";
 
 const state = {
@@ -844,5 +845,60 @@ function buildProductPanel(reg, onChange) {
   populate();
   return panel;
 }
+
+// ── command palette ─────────────────────────────────────────────────────────
+function currentWorkspace() {
+  const key = (location.hash || "#quick").slice(1);
+  return views[key] ? key : "quick";
+}
+
+function setToggle(key, value) {
+  const input = document.getElementById(`set-${key}`);
+  if (!input) return;
+  input.checked = value;
+  input.dispatchEvent(new Event("change"));
+}
+
+const palette = createPalette(() => {
+  const commands = [
+    { label: "Go to Quick demo", hint: "Workspace", run: () => { location.hash = "#quick"; } },
+    { label: "Go to Multi-sensor fusion", hint: "Workspace", run: () => { location.hash = "#fusion"; } },
+    { label: "Go to Register any pair", hint: "Workspace", run: () => { location.hash = "#register"; } },
+    {
+      label: "Run registration", hint: "Current workspace",
+      run: () => {
+        const button = views[currentWorkspace()].querySelector(".pill-run");
+        if (button && !button.disabled) button.click();
+        else toast("Nothing to run here yet — choose or upload a pair first.");
+      },
+    },
+  ];
+  if (state.settings) {
+    const s = state.settings;
+    commands.push(
+      { label: `${s.enable_mc_dropout ? "Disable" : "Enable"} MC Dropout uncertainty`, hint: "Setting", run: () => setToggle("enable_mc_dropout", !s.enable_mc_dropout) },
+      { label: `${s.enable_hierarchical ? "Disable" : "Enable"} hierarchical coarse-to-fine`, hint: "Setting", run: () => setToggle("enable_hierarchical", !s.enable_hierarchical) },
+      { label: `${s.enable_dense_fallback ? "Disable" : "Enable"} dense fallback`, hint: "Setting", run: () => setToggle("enable_dense_fallback", !s.enable_dense_fallback) },
+      {
+        label: "Reset settings to defaults", hint: "Setting",
+        run: () => {
+          const d = state.health.defaults;
+          for (const key of ["clahe_clip", "ransac_thresh"]) {
+            const input = document.getElementById(`set-${key}`);
+            if (input) { input.value = d[key]; input.dispatchEvent(new Event("input")); }
+          }
+          for (const key of ["enable_mc_dropout", "enable_hierarchical", "enable_dense_fallback"]) setToggle(key, d[key]);
+          toast("Settings reset to defaults", "success");
+        },
+      },
+    );
+  }
+  commands.push(
+    { label: "Open the landing page", hint: "Navigate", run: () => { location.href = "/"; } },
+    { label: "Open the API reference", hint: "Navigate", run: () => { location.href = "/api/docs"; } },
+  );
+  return commands;
+});
+document.getElementById("palette-hint")?.addEventListener("click", () => palette.open());
 
 boot();
