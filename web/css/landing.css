@@ -106,7 +106,7 @@ body::after {
 /* ── stage: first viewport ─────────────────────────────────────────────── */
 
 .stage {
-  position: relative; z-index: 2;
+  position: relative; z-index: 12;   /* above the later sections, so the fixed navbar stays on top of them */
   height: 100vh; height: 100dvh; min-height: 520px;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
@@ -114,7 +114,7 @@ body::after {
 /* Glass capsule: brand, links and the primary pill in one floating bar. */
 .capsule {
   position: fixed; z-index: 10; left: 50%; top: calc(27 * var(--u)); transform: translateX(-50%);
-  display: flex; align-items: center; gap: calc(30 * var(--u));
+  display: flex; align-items: center; gap: calc(26 * var(--u));
   height: calc(58 * var(--u)); padding: 0 calc(7 * var(--u)) 0 calc(20 * var(--u));
   border-radius: 999px; white-space: nowrap;
   background: rgba(255,255,255,.055);
@@ -155,8 +155,26 @@ body::after {
 .brand-mark { width: calc(30 * var(--u)); height: calc(30 * var(--u)); flex: none; }
 .wordmark { font-size: calc(15 * var(--u)); }
 .capsule-sep { width: 1px; height: calc(22 * var(--u)); background: rgba(255,255,255,.14); }
-.capsule-link { transition: color .3s var(--ease); }
+.capsule-link { position: relative; transition: color .3s var(--ease); }
 .capsule-link:hover { color: var(--ink); }
+/* The section in view: brighter text over a teal hairline that grows from the centre. */
+.capsule-link::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: calc(-9 * var(--u)); height: 1.5px; border-radius: 2px;
+  background: var(--brand-teal); box-shadow: 0 0 8px rgba(63,224,192,.6);
+  transform: scaleX(0); transition: transform .45s var(--ease);
+}
+.capsule-link.is-current { color: var(--ink); }
+.capsule-link.is-current::after { transform: scaleX(1); }
+.nav-condensed .capsule-link::after { bottom: calc(-7 * var(--u)); }
+
+/* Sign in: quiet, for the team; the page's own calls to action come first. */
+.signin-link {
+  display: inline-flex; align-items: center; height: calc(40 * var(--u)); padding: 0 calc(18 * var(--u));
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.2); color: var(--ink); font-size: calc(15.5 * var(--u));
+  transition: background-color .3s var(--ease), border-color .3s var(--ease), height .6s var(--ease);
+}
+.signin-link:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.4); }
+.nav-condensed .signin-link { height: calc(36 * var(--u)); }
 .pill-nav { height: calc(44 * var(--u)); padding: 0 calc(20 * var(--u)); font-size: calc(16.5 * var(--u)); }
 .pill span { transform: translateY(calc(1 * var(--u))); }
 
@@ -334,7 +352,7 @@ body::after {
     position: static; transform: none; height: auto; padding: 0; gap: 0;
     background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  .capsule-sep, .capsule-link, .pill-nav { display: none; }
+  .capsule-sep, .capsule-link, .pill-nav, .signin-link { display: none; }
   /* Opacity only: a transform animation would re-centre the capsule (riseCapsule)
      and make it the containing block for the full-width progress hairline. */
   .capsule { animation-name: fade; }
@@ -366,6 +384,8 @@ body::after {
     padding: calc(14 * var(--m)) 0; border-bottom: 1px solid var(--line);
     font-size: max(25px, calc(31 * var(--m)));
   }
+  .menu-list a.is-current { color: var(--ink); }
+  .menu-list a.is-current::after { border-color: var(--brand-teal); }
   .menu-list a::after { content: ""; width: 9px; height: 9px; border-right: 1.5px solid var(--muted); border-top: 1.5px solid var(--muted); transform: rotate(45deg); }
   .menu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 26px; margin-top: calc(34 * var(--m)); }
   .menu-foot .pill { height: 48px; padding: 0 24px; font-size: 17px; }
@@ -718,3 +738,6 @@ body::after {
 }
 .skip:focus { top: 16px; }
 .hero:focus { outline: none; }
+
+/* Anchor jumps from the navbar land below it, not under it. */
+#try, #gallery, #pipeline, #proof { scroll-margin-top: calc(76 * var(--u)); }

@@ -442,3 +442,15 @@ select option { background: #111; }
 .r3d-canvas:active { cursor: grabbing; }
 .r3d-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
 .r3d-hint { font-size: 12px; color: var(--strip); font-family: var(--mono); }
+
+/* Signed-in account, in the top bar. */
+.account { display: inline-flex; align-items: center; gap: 10px; padding-left: 12px; border-left: 1px solid var(--line); }
+.account-who { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--nav); white-space: nowrap; }
+.account-who.is-guest { color: #ecd3a6; }
+.account-out {
+  height: 30px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-size: 13px;
+  border: 1px solid var(--line-strong); background: none; color: var(--nav);
+  transition: color .25s, border-color .25s;
+}
+.account-out:hover { color: var(--ink); border-color: rgba(255,255,255,.4); }
+@media (max-width: 720px) { .account-who { display: none; } }

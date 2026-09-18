@@ -1,0 +1,54 @@
+/* Workspace sign-in: the Moon behind a glass card. */
+
+.signin { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; overflow-x: hidden; }
+
+.signin-moon {
+  position: fixed; right: -18vmax; top: 50%; width: 92vmax; height: 92vmax; transform: translateY(-50%);
+  background: url("/static/assets/lunar/poster_globe.jpg") center / cover; border-radius: 50%;
+  opacity: .55; animation: fade 1.6s var(--ease) both;
+}
+.signin-shade {
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse at 30% 50%, rgba(5,5,5,.92) 20%, rgba(5,5,5,.55) 60%, rgba(5,5,5,.2) 100%);
+}
+
+.signin-card {
+  position: relative; width: min(420px, 100%); padding: 36px 32px 28px;
+  border: 1px solid var(--line-strong); border-radius: 22px;
+  background: linear-gradient(180deg, rgba(24,24,24,.72), rgba(10,10,10,.78));
+  -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06);
+  animation: rise .9s var(--ease) .1s both;
+}
+
+.signin-brand { display: inline-flex; align-items: center; gap: 12px; }
+.signin-mark { width: 40px; height: 40px; }
+.signin-brand .wordmark { font-size: 15px; }
+
+.signin h1 { margin: 30px 0 8px; font-size: 26px; font-weight: 500; letter-spacing: -.02em; }
+.signin-sub { margin: 0 0 24px; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+
+.signin-note {
+  margin: 0 0 18px; padding: 10px 14px; border-radius: 12px; font-size: 13.5px; line-height: 1.5;
+  border: 1px solid rgba(217,164,74,.35); background: rgba(217,164,74,.08); color: #ecd3a6;
+}
+
+.signin-form { display: grid; gap: 14px; }
+.signin-field { display: grid; gap: 7px; font-size: 13px; color: var(--nav); }
+.signin-field input {
+  height: 46px; padding: 0 14px; border-radius: 12px; font-size: 16px;
+  border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); color: var(--ink);
+  transition: border-color .25s, background-color .25s;
+}
+.signin-field input:focus { outline: none; border-color: var(--brand-teal); background: rgba(63,224,192,.05); }
+.signin-field input:focus-visible { box-shadow: 0 0 0 3px rgba(63,224,192,.18); }
+
+.signin-error { min-height: 1.4em; margin: 0; font-size: 13.5px; color: #e8877e; }
+.signin-submit { height: 48px; font-size: 16px; }
+.signin-submit[aria-busy="true"] { opacity: .6; pointer-events: none; }
+
+.signin-back { margin-top: 22px; font-size: 14px; color: var(--nav); }
+.signin-back:hover { color: var(--ink); }
+
+.signin-card.is-shaking { animation: shake .42s var(--ease); }
+@keyframes shake { 20% { transform: translateX(-7px); } 45% { transform: translateX(6px); } 70% { transform: translateX(-3px); } }

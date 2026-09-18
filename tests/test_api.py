@@ -54,7 +54,7 @@ def _png(shape=(300, 300)) -> bytes:
 
 @pytest.fixture
 def make_client(tmp_path):
-    def make(pipeline=None, products=None):
+    def make(pipeline=None, products=None, auth=None):
         src = tmp_path / "src.png"; src.write_bytes(_png())
         ref = tmp_path / "ref.png"; ref.write_bytes(_png())
         # Declared at twice the worked resolution, so rebasing is observable.
@@ -73,7 +73,7 @@ def make_client(tmp_path):
                         catalogue_loader=lambda: catalogue,
                         product_finder=lambda: products or [], device="cpu")
         engine.start(background=False)
-        return TestClient(create_app(engine, start_engine=False)), engine
+        return TestClient(create_app(engine, start_engine=False, auth=auth)), engine
     return make
 
 
@@ -323,3 +323,96 @@ def test_pages_and_modules_revalidate(make_client):
     client, _ = make_client()
     for path in ("/", "/app", "/static/js/intro.js", "/static/css/landing.css"):
         assert client.get(path).headers.get("cache-control") == "no-cache", path
+
+
+# ── workspace sign-in ───────────────────────────────────────────────────────
+
+def _auth(tmp_path, **users):
+    from server.auth import Auth, hash_password
+    path = tmp_path / "auth.json"
+    path.write_text(json.dumps({"secret": "ab" * 32, "guest_epoch": 1,
+                                "users": {u: hash_password(p) for u, p in users.items()}}))
+    return Auth(str(path), required=True), path
+
+
+def test_workspace_and_api_are_locked_but_landing_is_public(make_client, tmp_path):
+    auth, _ = _auth(tmp_path, ada="correct horse battery")
+    client, _ = make_client(auth=auth)
+    assert client.get("/").status_code == 200
+    assert client.get("/static/js/landing.js").status_code == 200
+    assert client.get("/api/health").status_code == 200
+    r = client.get("/app", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/app"
+    for path in ("/api/datasets", "/api/datasets/mode1/src.png", "/api/openapi.json"):
+        assert client.get(path).status_code == 401, path
+    assert client.post("/api/jobs", data={"mode": "quick"}).status_code == 401
+    assert client.get("/api/me").json()["user"] is None
+    assert client.get("/login").status_code == 200
+
+
+def test_sign_in_opens_the_workspace_and_sign_out_closes_it(make_client, tmp_path):
+    auth, _ = _auth(tmp_path, ada="correct horse battery")
+    client, _ = make_client(auth=auth)
+    bad = client.post("/api/login", json={"username": "ada", "password": "wrong password!"})
+    assert bad.status_code == 401 and "ll_session" not in bad.cookies
+    assert client.post("/api/login", json={"username": "nobody", "password": "x" * 14}).status_code == 401
+    ok = client.post("/api/login", json={"username": "ADA ", "password": "correct horse battery", "next": "//evil.example"})
+    assert ok.status_code == 200 and ok.json()["next"] == "/app"
+    cookie = ok.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+    assert client.get("/api/me").json()["user"] == "ada"
+    assert client.get("/app").status_code == 200
+    assert client.get("/login", follow_redirects=False).status_code == 303
+    client.post("/api/logout")
+    assert client.get("/api/me").json()["user"] is None
+
+
+def test_a_tampered_cookie_is_rejected(make_client, tmp_path):
+    auth, _ = _auth(tmp_path, ada="correct horse battery")
+    client, _ = make_client(auth=auth)
+    token, _ = auth.issue_session("ada", "user")
+    body, sig = token.split(".")
+    import base64
+    forged = base64.urlsafe_b64encode(json.dumps({"t": "s", "u": "root", "k": "user", "exp": 9e9}).encode()).decode().rstrip("=")
+    client.cookies.set("ll_session", f"{forged}.{sig}")
+    assert client.get("/api/me").json()["user"] is None
+
+
+def test_removing_an_account_ends_its_sessions(make_client, tmp_path):
+    auth, path = _auth(tmp_path, ada="correct horse battery")
+    client, _ = make_client(auth=auth)
+    client.post("/api/login", json={"username": "ada", "password": "correct horse battery"})
+    data = json.loads(path.read_text()); data["users"] = {}
+    import os, time
+    path.write_text(json.dumps(data)); os.utime(path, (time.time() + 5, time.time() + 5))
+    assert client.get("/api/me").json()["user"] is None
+
+
+def test_guest_links_sign_in_expire_and_revoke(make_client, tmp_path):
+    auth, path = _auth(tmp_path)
+    client, _ = make_client(auth=auth)
+    token, _ = auth.guest_token(2, "judges")
+    r = client.get(f"/guest/{token}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/app"
+    assert client.get("/api/me").json() | {"expires": 0} == {"user": "guest:judges", "kind": "guest", "expires": 0}
+    assert client.get("/guest/not-a-token", follow_redirects=False).headers["location"] == "/login?guest=expired"
+    expired, _ = auth.guest_token(-1)
+    assert client.get(f"/guest/{expired}", follow_redirects=False).headers["location"] == "/login?guest=expired"
+    data = json.loads(path.read_text()); data["guest_epoch"] = 2
+    import os, time
+    path.write_text(json.dumps(data)); os.utime(path, (time.time() + 5, time.time() + 5))
+    assert client.get("/api/me").json()["user"] is None       # sessions from old links end too
+
+
+def test_repeated_failures_are_throttled(make_client, tmp_path):
+    auth, _ = _auth(tmp_path, ada="correct horse battery")
+    client, _ = make_client(auth=auth)
+    codes = [client.post("/api/login", json={"username": "ada", "password": f"guess {i:08d}"}).status_code for i in range(11)]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+
+
+def test_a_broken_accounts_file_locks_rather_than_opens(make_client, tmp_path):
+    from server.auth import Auth
+    client, _ = make_client(auth=Auth(str(tmp_path / "missing.json"), required=True))
+    assert client.get("/app", follow_redirects=False).status_code == 303
+    assert client.post("/api/login", json={"username": "a", "password": "b" * 12}).status_code == 503

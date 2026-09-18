@@ -135,6 +135,31 @@ ssh ubuntu@15.235.193.186 'systemctl is-active lunarlens.service'
 ssh ubuntu@15.235.193.186 'sudo journalctl -u lunarlens.service -n 50 --no-pager'
 ```
 
+### Workspace sign-in
+
+The landing page is public. The workspace (`/app`), the API behind it and
+`/api/docs` need a signed-in account or a guest link; `/api/health` stays open.
+Accounts live in `/home/ubuntu/.lunarlens/auth.json`, outside the deployed
+tree (`deploy.sh` mirrors it with `--delete`). Passwords are stored as scrypt
+hashes; sessions are signed, HttpOnly, SameSite=Lax cookies that last 12 hours.
+The unit sets `LUNARLENS_REQUIRE_AUTH=1`, so a missing or unreadable file locks
+the workspace rather than opening it. Changes to the file apply on the next
+request; no restart is needed.
+
+```bash
+ssh -t ubuntu@15.235.193.186
+cd ~/lunarlens && export LUNARLENS_AUTH_FILE=~/.lunarlens/auth.json
+venv/bin/python -m server.auth add-user NAME          # prompts for a password (12+ characters)
+venv/bin/python -m server.auth remove-user NAME       # also ends that account's sessions
+venv/bin/python -m server.auth list
+venv/bin/python -m server.auth guest --hours 48 --label judges   # prints a link to hand out
+venv/bin/python -m server.auth revoke-guests          # every guest link and guest session stops working
+```
+
+Sign-in is rate-limited twice: nginx allows 5 attempts a minute per address,
+and the app refuses an address after 10 failures in 10 minutes. A local
+install has no accounts file, so sign-in is off there.
+
 ### DNS
 
 `lunarlens.online` has an A record `@ → 15.235.193.186` and a CNAME

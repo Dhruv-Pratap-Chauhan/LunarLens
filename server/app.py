@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
+from urllib.parse import quote
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -18,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from server.auth import COOKIE, Auth, Session
 from server.engine import Engine, EngineNotReady, file_exists, resize_preview
 from src import service
 
@@ -48,22 +51,55 @@ class BasemapRequest(BaseModel):
     zoom: int = 12
 
 
-def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastAPI:
+# Open without signing in: the landing page, its assets, sign-in itself.
+_PUBLIC_API = {"/api/health", "/api/login", "/api/logout", "/api/me"}
+
+
+def _gated(path: str) -> bool:
+    return path == "/app" or (path.startswith("/api/") and path not in _PUBLIC_API)
+
+
+def _safe_next(target: str | None) -> str:
+    # Only same-site paths: never "//host" or a scheme, which would redirect off the site.
+    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return "/app"
+
+
+def create_app(engine: Engine | None = None, start_engine: bool = True, auth: Auth | None = None) -> FastAPI:
     engine = engine or Engine()
+    auth = auth if auth is not None else Auth.from_env()
     app = FastAPI(title="LunarLens", docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.state.engine = engine
+    app.state.auth = auth
     if start_engine:
         engine.start(background=True)
 
+    def current(request: Request) -> Session | None:
+        auth.refresh()
+        return auth.session(request.cookies.get(COOKIE))
+
+    def set_session(response: Response, request: Request, token: str, exp: int) -> None:
+        response.set_cookie(COOKIE, token, max_age=max(0, exp - int(time.time())), path="/",
+                            httponly=True, samesite="lax", secure=request.url.scheme == "https")
+
     @app.middleware("http")
     async def headers(request: Request, call_next):
+        path = request.url.path
+        if auth.enabled and _gated(path) and current(request) is None:
+            if path.startswith("/api/") and path != "/api/docs":
+                response = JSONResponse({"detail": "Sign in to use the workspace."}, status_code=401)
+            else:
+                nxt = path + (f"?{request.url.query}" if request.url.query else "")
+                response = RedirectResponse(f"/login?next={quote(nxt, safe='/')}", status_code=303)
+            response.headers["Cache-Control"] = "no-store"
+            return response
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         # Pages and their scripts and styles always revalidate (ETag makes that
         # cheap), so a browser never runs a new page against cached old modules.
-        path = request.url.path
-        if path in ("/", "/app") or (path.startswith("/static/") and path.endswith((".js", ".css", ".html"))):
+        if path in ("/", "/app", "/login") or (path.startswith("/static/") and path.endswith((".js", ".css", ".html"))):
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
@@ -433,6 +469,64 @@ def create_app(engine: Engine | None = None, start_engine: bool = True) -> FastA
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
         return RedirectResponse("/static/brand/favicon.svg", status_code=308)
+
+    # ── sign-in ─────────────────────────────────────────────────────────────
+
+    @app.get("/login", include_in_schema=False)
+    def login_page(request: Request, next: str | None = None):
+        if not auth.enabled or current(request):
+            return RedirectResponse(_safe_next(next), status_code=303)
+        return FileResponse(os.path.join(WEB, "login.html"))
+
+    @app.post("/api/login")
+    async def login(request: Request):
+        try:
+            body = await request.json()
+            user = str(body.get("username", "")).strip().lower()[:64]
+            password = str(body.get("password", ""))[:256]
+        except (ValueError, AttributeError):
+            return JSONResponse({"detail": "Enter a name and password."}, status_code=400)
+        if not auth.enabled:
+            return {"user": "local", "kind": "local", "next": _safe_next(body.get("next"))}
+        addr = request.client.host if request.client else "?"
+        auth.refresh()
+        if not auth.usable:
+            return JSONResponse({"detail": "Sign-in is not set up on this server yet."}, status_code=503)
+        if auth.throttled(addr):
+            return JSONResponse({"detail": "Too many attempts. Wait a few minutes, then try again."}, status_code=429)
+        if not user or not password or not auth.check_password(addr, user, password):
+            return JSONResponse({"detail": "That name and password do not match."}, status_code=401)
+        token, exp = auth.issue_session(user, "user")
+        response = JSONResponse({"user": user, "kind": "user", "expires": exp, "next": _safe_next(body.get("next"))})
+        set_session(response, request, token, exp)
+        return response
+
+    @app.post("/api/logout")
+    def logout():
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE, path="/")
+        return response
+
+    @app.get("/api/me")
+    def me(request: Request):
+        if not auth.enabled:
+            return {"user": "local", "kind": "local", "expires": None}
+        session = current(request)
+        # 200 either way: the public landing page asks on every visit.
+        body = session.public() if session else {"user": None, "kind": None, "expires": None}
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+    @app.get("/guest/{token}", include_in_schema=False)
+    def guest(token: str, request: Request):
+        auth.refresh()
+        session = auth.redeem_guest(token) if auth.usable else None
+        if session is None:
+            return RedirectResponse("/login?guest=expired", status_code=303)
+        cookie, exp = auth.issue_session(session.user, "guest", expires=session.expires)
+        response = RedirectResponse("/app", status_code=303)
+        set_session(response, request, cookie, exp)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.get("/", include_in_schema=False)
     def index():

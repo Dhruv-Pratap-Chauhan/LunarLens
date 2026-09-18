@@ -14,6 +14,10 @@ Environment=PYTHONUNBUFFERED=1
 Environment=OMP_NUM_THREADS=2
 Environment=MKL_NUM_THREADS=2
 Environment=OPENBLAS_NUM_THREADS=2
+# Workspace sign-in: accounts live outside the deployed tree (deploy.sh mirrors
+# it with --delete). Required: a missing file locks the workspace, never opens it.
+Environment=LUNARLENS_AUTH_FILE=/home/ubuntu/.lunarlens/auth.json
+Environment=LUNARLENS_REQUIRE_AUTH=1
 ExecStart=/home/ubuntu/lunarlens/venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8050 --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=always
 RestartSec=5

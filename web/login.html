@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign in — LunarLens workspace</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#050505">
+  <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/brand/icon-180.png">
+  <link rel="preload" href="/static/fonts/Manrope-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/login.css">
+</head>
+<body class="signin">
+  <div class="signin-moon" aria-hidden="true"></div>
+  <div class="signin-shade" aria-hidden="true"></div>
+
+  <main class="signin-card">
+    <a class="signin-brand" href="/" aria-label="LunarLens home">
+      <img class="signin-mark" src="/static/brand/mark.svg" alt="" width="48" height="48">
+      <span class="wordmark"><span class="wm-lunar">Lunar</span><span class="wm-lens">Lens</span></span>
+    </a>
+
+    <h1>Sign in to the workspace</h1>
+    <p class="signin-sub">The workspace is private to the team. If you were sent an access link, open it directly.</p>
+
+    <p class="signin-note" id="signin-note" hidden></p>
+
+    <form class="signin-form" id="signin-form" novalidate>
+      <label class="signin-field">
+        <span>Name</span>
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <label class="signin-field">
+        <span>Password</span>
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="signin-error" id="signin-error" role="alert" aria-live="assertive"></p>
+      <button class="pill signin-submit" type="submit">Sign in</button>
+    </form>
+
+    <a class="ghost signin-back" href="/">Back to lunarlens.online</a>
+  </main>
+
+  <script type="module" src="/static/js/login.js"></script>
+</body>
+</html>

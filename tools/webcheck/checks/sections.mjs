@@ -47,7 +47,7 @@ export default async function sections(b) {
   const ok = nodes === 5 && litOrder.length >= 3 && litOrder[litOrder.length - 1] === 5 && prefixLit
     && proof.bars.length === 3 && proof.maxOff <= 2 && proof.lineLength > 0 && parseFloat(proof.drawn) < 1
     && footer && footer.wordmark && footer.credits
-    && ["/app#quick", "/app#fusion", "/app#register"].every((h) => footer.hrefs.includes(h))
+    && ["#story", "#try", "#gallery", "#pipeline", "#proof", "/app"].every((h) => footer.hrefs.includes(h))
     && overflow <= 0;
   return { ok, nodes, litOrder, prefixLit, proof, footer, overflow };
 }

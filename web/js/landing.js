@@ -265,6 +265,53 @@ if (finePointer.matches && !reduce.matches) {
   });
 }
 
+// ── navbar: the section in view ───────────────────────────────────────────
+// The link for whichever section holds the line a third of the way down the
+// viewport is marked current. Measured on resize, read on scroll.
+const spyLinks = [...document.querySelectorAll("[data-spy]")];
+const spyIds = [...new Set(spyLinks.map((a) => a.dataset.spy))];
+let spyTops = [];
+let spyCurrent = null;
+function measureSpy() {
+  spyTops = spyIds.map((id) => {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { id, top: r.top + window.scrollY, bottom: r.bottom + window.scrollY };
+  }).filter(Boolean);
+}
+function spy() {
+  const line = window.scrollY + window.innerHeight / 3;
+  const hit = spyTops.find((s) => line >= s.top && line < s.bottom);
+  const id = hit ? hit.id : null;
+  if (id === spyCurrent) return;
+  spyCurrent = id;
+  for (const a of spyLinks) {
+    const on = a.dataset.spy === id;
+    a.classList.toggle("is-current", on);
+    if (on) a.setAttribute("aria-current", "location");
+    else a.removeAttribute("aria-current");
+  }
+}
+measureSpy();
+spy();
+window.addEventListener("scroll", spy, { passive: true });
+window.addEventListener("resize", () => { measureSpy(); spy(); });
+window.addEventListener("load", () => { measureSpy(); spy(); });
+new ResizeObserver(() => { measureSpy(); spy(); }).observe(document.body);
+
+// ── account: "Sign in", or straight to the workspace when already signed in ─
+fetch("/api/me", { headers: { Accept: "application/json" } })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => {
+    if (!me || !me.user) return;
+    for (const a of document.querySelectorAll("[data-account-link]")) {
+      const label = a.querySelector("span") || a;
+      label.textContent = "Open workspace";
+    }
+  })
+  .catch(() => { /* offline: keep "Sign in" */ });
+
 // ── handoff to the workspace ──────────────────────────────────────────────
 // The camera pushes in, the page falls away and the globe dims to where the
 // workspace backdrop picks it up — same framing, same turn of the Moon.

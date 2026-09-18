@@ -902,3 +902,24 @@ const palette = createPalette(() => {
 document.getElementById("palette-hint")?.addEventListener("click", () => palette.open());
 
 boot();
+
+// ── account ───────────────────────────────────────────────────────────────
+// Who is signed in, and a way out. A local install without sign-in shows nothing.
+(async () => {
+  let me;
+  try { me = await getJSON("/api/me"); } catch { return; }
+  if (!me || !me.user || me.kind === "local") return;
+  const who = document.getElementById("account-who");
+  if (me.kind === "guest") {
+    const hours = Math.max(0, (me.expires * 1000 - Date.now()) / 36e5);
+    who.textContent = hours >= 24 ? `Guest access · ${Math.round(hours / 24)} d left` : `Guest access · ${Math.ceil(hours)} h left`;
+    who.classList.add("is-guest");
+  } else {
+    who.textContent = me.user;
+  }
+  document.getElementById("account").hidden = false;
+  document.getElementById("account-out").addEventListener("click", async () => {
+    try { await fetch("/api/logout", { method: "POST" }); } catch { /* signing out regardless */ }
+    location.assign("/");
+  });
+})();

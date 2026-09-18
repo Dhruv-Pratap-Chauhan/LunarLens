@@ -7,7 +7,17 @@ export class ApiError extends Error {
   }
 }
 
+// A session that ends mid-visit (expired, signed out elsewhere, guest link
+// withdrawn) sends the visitor to sign in and back here afterwards.
+export function toSignIn() {
+  location.assign(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`);
+}
+
 async function parse(res) {
+  if (res.status === 401) {
+    toSignIn();
+    throw new ApiError("Your session has ended. Sign in again.", 401);
+  }
   if (res.ok) return res.status === 204 ? null : res.json();
   let detail = `${res.status} ${res.statusText}`;
   try {

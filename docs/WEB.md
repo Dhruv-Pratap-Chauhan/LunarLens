@@ -75,6 +75,12 @@ threshold, so behaviour cannot drift unnoticed.
 Products, windows, basemaps and results are addressed by index or id. The
 client never sends a file path.
 
+When an accounts file is configured (`LUNARLENS_AUTH_FILE`, see
+docs/DEPLOYMENT.md), every route above except `/api/health` answers 401 without
+a session, and `/app` redirects to `/login`. Sign-in routes: `POST /api/login`
+`{username, password, next}`, `POST /api/logout`, `GET /api/me` (the account,
+or `user: null`), and `GET /guest/{token}` for guest links.
+
 ## The landing story
 
 The scene is built only from public NASA data, baked by
@@ -142,7 +148,8 @@ npm dependencies (Node 22+ and Google Chrome). Start the server first
 
 ```bash
 node tools/webcheck/run.mjs smoke moon app-shell ring palette results3d \
-  intro playground gallery sections polish a11y responsive   # every check
+  intro playground gallery sections polish a11y responsive nav   # every check
+WEBCHECK_BASE=... WEBCHECK_USER=... WEBCHECK_PASS=... node tools/webcheck/run.mjs auth
 node tools/webcheck/bench.mjs                  # 14 s scroll; fails on any frame over 20 ms
 python tools/webcheck/compare.py gallery       # screenshot vs baseline (--accept to update)
 ```
@@ -158,6 +165,8 @@ python tools/webcheck/compare.py gallery       # screenshot vs baseline (--accep
 | `intro` | Plays once, holds the hero, hands over, skippable by key |
 | `playground` | Drag or keyboard registration lands on the true position |
 | `gallery` | Snapping track, before/after by drag and keyboard |
+| `nav` | Navbar links only to public sections, stays above every section, marks the one in view |
+| `auth` | Locked workspace and API, rejected password, sign-in, account in the top bar, sign-out (needs a server with accounts) |
 | `sections` | Pipeline lights in order; charts match the benchmark data; footer links and credits |
 | `polish` | Plex Mono applied, grain subtle, cursor wraps controls, no cursor on touch |
 | `a11y` | Text contrast, visible focus ring on a keyboard walk, names, skip link, reduced motion |
