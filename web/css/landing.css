@@ -152,8 +152,8 @@ body::after {
 }
 .nav-condensed .story-progress { opacity: 1; }
 .brand { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); color: #fff; }
-.brand-mark { width: calc(26 * var(--u)); height: calc(26 * var(--u)); flex: none; }
-.wordmark { font-size: calc(18 * var(--u)); font-weight: 600; letter-spacing: .02em; }
+.brand-mark { width: calc(30 * var(--u)); height: calc(30 * var(--u)); flex: none; }
+.wordmark { font-size: calc(15 * var(--u)); }
 .capsule-sep { width: 1px; height: calc(22 * var(--u)); background: rgba(255,255,255,.14); }
 .capsule-link { transition: color .3s var(--ease); }
 .capsule-link:hover { color: var(--ink); }
@@ -339,7 +339,7 @@ body::after {
      and make it the containing block for the full-width progress hairline. */
   .capsule { animation-name: fade; }
   .brand-mark { width: calc(34 * var(--m)); height: calc(34 * var(--m)); }
-  .wordmark { font-size: calc(18 * var(--m)); }
+  .wordmark { font-size: calc(15 * var(--m)); }
 
   .burger {
     display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: calc(6 * var(--m));

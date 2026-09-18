@@ -76,6 +76,17 @@ button, input, select { font: inherit; color: inherit; }
 
 .mark { display: block; width: 100%; height: 100%; }
 
+/* Wordmark, as in the logo: LUNAR in the mark's teal, LENS in lunar silver.
+   The teal belongs to the brand only; interface colour stays reserved for data. */
+:root { --brand-teal: #3fe0c0; }
+.wordmark { text-transform: uppercase; letter-spacing: .2em; font-weight: 500; white-space: nowrap; }
+.wm-lunar { color: var(--brand-teal); text-shadow: 0 0 .6em rgba(63, 224, 192, .45); }
+.wm-lens {
+  margin-left: .45em;
+  background: linear-gradient(180deg, #f4f4f4 20%, #9d9d9d 110%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
 /* ── pills ─────────────────────────────────────────────────────────────── */
 
 .pill {

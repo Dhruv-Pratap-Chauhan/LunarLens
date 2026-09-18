@@ -33,7 +33,7 @@
 }
 .rail-brand { display: flex; align-items: center; gap: 12px; }
 .rail-mark { width: 36px; height: 36px; flex: none; }
-.rail-name { display: block; font-size: 18px; font-weight: 600; letter-spacing: .01em; }
+.rail-name { display: block; font-size: 14.5px; }
 .rail-tag { display: block; font-size: 12px; color: var(--strip); line-height: 1.35; }
 .rail-heading { margin: 0 0 10px; font-family: var(--mono); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--strip); }
 
