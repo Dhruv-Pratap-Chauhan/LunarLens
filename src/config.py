@@ -35,6 +35,7 @@ MODELS = {
         "max_keypoints": 1024,                     # Max keypoints per image
         "max_image_size": 1024,                    # Downscale images to this
         "mc_dropout_passes": 10,                   # Uncertainty estimation
+        "mc_dropout_p": 0.01,                      # LightGlue collapses above ~0.05
         "sam_enabled": False,                      # Too heavy for 8GB
     },
     "full": {
@@ -43,6 +44,7 @@ MODELS = {
         "max_keypoints": 2048,
         "max_image_size": 4096,
         "mc_dropout_passes": 50,
+        "mc_dropout_p": 0.01,
         "sam_enabled": True,
     }
 }
@@ -78,7 +80,7 @@ def print_config():
     print(f"  Matcher:         LightGlue ({cfg['lightglue_features']})")
     print(f"  Max Keypoints:   {cfg['max_keypoints']}")
     print(f"  Max Image Size:  {cfg['max_image_size']}px")
-    print(f"  MC Dropout:      {cfg['mc_dropout_passes']} passes")
+    print(f"  MC Dropout:      {cfg['mc_dropout_passes']} passes, p={cfg['mc_dropout_p']}")
     print(f"  SAM Enabled:     {cfg['sam_enabled']}")
     print(f"  RANSAC Thresh:   {RANSAC_THRESHOLD}px")
     print(f"  Output Dir:      {OUTPUT_DIR}")

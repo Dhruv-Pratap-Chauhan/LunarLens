@@ -60,8 +60,8 @@ class LunarRegistrationPipeline:
             reference_input: Filepath or numpy array of fixed basemap
             save_visuals: Whether to save comparison charts to disk
             output_prefix: Filename prefix for outputs
-            clahe_clip: CLAHE contrast clip limit (from sidebar slider)
-            ransac_thresh: RANSAC reprojection threshold in pixels (from sidebar slider)
+            clahe_clip: CLAHE contrast clip limit
+            ransac_thresh: RANSAC reprojection threshold in pixels (None = config default)
             enable_mc_dropout: Whether to run MC Dropout uncertainty estimation
             enable_hierarchical: Whether to use hierarchical coarse-to-fine matching
 
@@ -109,7 +109,7 @@ class LunarRegistrationPipeline:
         if enable_hierarchical:
             print("      Using hierarchical coarse-to-fine pipeline (3 stages)...")
             hier_result = self.hierarchical.match_hierarchical(
-                source_prep, reference_prep
+                source_prep, reference_prep, ransac_threshold=ransac_thresh
             )
             hierarchical_stages = hier_result.get("stages", [])
             H = hier_result["final_homography"]
@@ -147,7 +147,8 @@ class LunarRegistrationPipeline:
             try:
                 uncertainty_result = estimate_uncertainty(
                     self.matcher, source_prep, reference_prep,
-                    n_passes=mc_passes
+                    n_passes=mc_passes,
+                    dropout_p=self.cfg.get("mc_dropout_p", 0.01)
                 )
                 print(f"      Mean confidence: {uncertainty_result['mean_confidence']:.3f}")
                 print(f"      High-confidence points: {uncertainty_result['high_confidence_count']}")

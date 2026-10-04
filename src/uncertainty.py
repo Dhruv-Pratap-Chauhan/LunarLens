@@ -1,29 +1,56 @@
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 from collections import defaultdict
+from contextlib import contextmanager
 from src.config import DEVICE, get_model_config
+
+
+@contextmanager
+def mc_dropout(model: nn.Module, p: float = 0.1):
+    """
+    Enable Monte Carlo Dropout on a pretrained network that was trained without
+    dropout layers (test-time dropout injection, Ledda et al. 2023).
+
+    Dropout is applied to the hidden activation of every transformer
+    feed-forward block (the GELU output, where standard transformers place it).
+    The hooks are removed on exit, so normal matching stays deterministic.
+    """
+    def drop(module, inputs, output):
+        return F.dropout(output, p=p, training=True)
+
+    handles = [m.register_forward_hook(drop) for m in model.modules() if isinstance(m, nn.GELU)]
+    if not handles:
+        raise ValueError("mc_dropout: model has no GELU activations to apply dropout to")
+    try:
+        yield
+    finally:
+        for h in handles:
+            h.remove()
+
 
 def estimate_uncertainty(
     matcher: 'LunarMatcher',
     source: np.ndarray,
     reference: np.ndarray,
     n_passes: int = 10,
-    noise_std: float = 0.01,
+    dropout_p: float = 0.1,
     confidence_threshold: float = 2.0
 ) -> dict:
     """
     Estimate uncertainty in feature matching using Monte Carlo Dropout.
     
-    Since LightGlue uses pretrained networks that may lack standard dropout,
-    this implements MC Dropout on the matching stage by adding stochastic
-    Gaussian noise to feature descriptors across multiple passes.
+    SuperPoint features are extracted once; LightGlue is then run n_passes
+    times with dropout active (see mc_dropout). The spread of each source
+    keypoint's matched reference position across passes is its uncertainty.
     
     Args:
         matcher: Initialized LunarMatcher instance.
         source: Source image (numpy array).
         reference: Reference image (numpy array).
         n_passes: Number of stochastic passes (default: 10).
-        noise_std: Standard deviation of Gaussian noise added to descriptors.
+        dropout_p: Dropout probability inside LightGlue's transformer layers.
         confidence_threshold: Threshold for standard deviation (σ) to consider
                               a match confident (default: 2.0 px).
                               
@@ -53,24 +80,18 @@ def estimate_uncertainty(
     ref_kpts = feats1["keypoints"][0].cpu().numpy()
     
     match_history = defaultdict(list)
+    matches_per_pass = []
     
-    # 2. Run matching multiple times with added noise
+    # 2. Run matching multiple times with dropout active
     for i in range(n_passes):
         print(f"  MC Pass {i+1}/{n_passes}...")
-        
-        # Add small Gaussian noise to simulate stochastic variation
-        noisy_desc0 = feats0["descriptors"] + torch.randn_like(feats0["descriptors"]) * noise_std
-        noisy_desc1 = feats1["descriptors"] + torch.randn_like(feats1["descriptors"]) * noise_std
-        
-        noisy_feats0 = {**feats0, "descriptors": noisy_desc0}
-        noisy_feats1 = {**feats1, "descriptors": noisy_desc1}
-        
-        with torch.no_grad():
-            matches_result = matcher.matcher({"image0": noisy_feats0, "image1": noisy_feats1})
+        with torch.no_grad(), mc_dropout(matcher.matcher, p=dropout_p):
+            matches_result = matcher.matcher({"image0": feats0, "image1": feats1})
             
         matches = matches_result["matches0"][0]
         valid = matches > -1
         
+        matches_per_pass.append(int(valid.sum()))
         matched_src_idx = torch.where(valid)[0].cpu().numpy()
         matched_ref_idx = matches[valid].cpu().numpy()
         
@@ -83,6 +104,7 @@ def estimate_uncertainty(
     mean_ref_kpts = []
     uncertainties = []
     confidences = []
+    match_rates = []
     
     for s_idx, ref_pts in match_history.items():
         if len(ref_pts) < 2:
@@ -99,13 +121,15 @@ def estimate_uncertainty(
         std_y = np.std(ref_pts_arr[:, 1])
         sigma = np.sqrt(std_x**2 + std_y**2)
         
-        # Confidence score
-        conf = 1.0 / (1.0 + sigma)
+        # Confidence: how often the point matched at all, times how stable its match position was
+        rate = len(ref_pts) / n_passes
+        conf = rate / (1.0 + sigma)
         
         consistent_src_kpts.append(src_kpts[s_idx])
         mean_ref_kpts.append(mean_pos)
         uncertainties.append(sigma)
         confidences.append(conf)
+        match_rates.append(rate)
         
     if not consistent_src_kpts:
         return {
@@ -116,11 +140,16 @@ def estimate_uncertainty(
             'per_point_confidence': np.array([]),
             'uncertainty_map': None,
             'source_keypoints': np.array([]).reshape(0, 2),
-            'reference_keypoints': np.array([]).reshape(0, 2)
+            'reference_keypoints': np.array([]).reshape(0, 2),
+            'unstable_point_count': 0,
+            'per_point_match_rate': np.array([]),
+            'mean_matches_per_pass': float(np.mean(matches_per_pass)) if matches_per_pass else 0.0,
         }
         
     uncertainties = np.array(uncertainties)
     confidences = np.array(confidences)
+    match_rates = np.array(match_rates)
+    unstable_point_count = int(np.sum((uncertainties > 0) | (match_rates < 1.0)))
     consistent_src_kpts = np.array(consistent_src_kpts)
     mean_ref_kpts = np.array(mean_ref_kpts)
     
@@ -131,6 +160,7 @@ def estimate_uncertainty(
     final_ref = mean_ref_kpts[valid_mask]
     final_unc = uncertainties[valid_mask]
     final_conf = confidences[valid_mask]
+    final_rate = match_rates[valid_mask]
     
     # 6. Format return dictionary
     mean_confidence = float(np.mean(final_conf)) if len(final_conf) > 0 else 0.0
@@ -145,5 +175,9 @@ def estimate_uncertainty(
         'per_point_confidence': final_conf,
         'uncertainty_map': None,
         'source_keypoints': final_src,
-        'reference_keypoints': final_ref
+        'reference_keypoints': final_ref,
+        'unstable_point_count': unstable_point_count,
+        'per_point_match_rate': final_rate,
+        'mean_matches_per_pass': float(np.mean(matches_per_pass)),
     }
+

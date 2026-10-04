@@ -17,8 +17,5 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy source code
 COPY . .
 
-# Expose Streamlit port
-EXPOSE 8501
-
-# Run Streamlit
-CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+# Run the CLI demo (pass --source/--reference and tuning flags after the image name)
+ENTRYPOINT ["python", "run_demo.py"]

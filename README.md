@@ -79,14 +79,15 @@ A **physics-grounded, multi-modal image registration pipeline** that:
 
 ### How We Solve Each Challenge
 
-| Challenge | Our Solution |
-|---|---|
-| Illumination Variation | NASA SPICE kernels → compute exact per-pixel solar incidence angle → physics-based radiometric normalization |
-| Viewpoint Variation | LoFTR (detector-free dense matcher) → handles geometric distortions without sparse keypoints |
-| Scale Variation | Hierarchical 3-stage coarse-to-fine matching → progressively bridges the 400× resolution gap |
-| Textureless regions | SAM (Segment Anything Model) masks → constrains matches to geologically distinct zones |
-| Match distribution | SAM region-aware sampling → ensures uniform spatial distribution, not edge clustering |
-| Confidence | Monte Carlo Dropout → calibrated uncertainty score on every tie-point |
+| Challenge | Final Solution | Prototype today |
+|---|---|---|
+| Illumination Variation | NASA SPICE kernels → compute exact per-pixel solar incidence angle → physics-based radiometric normalization | CLAHE stand-in (`src/preprocessing.py`) |
+| Viewpoint Variation | LoFTR (detector-free dense matcher) → handles geometric distortions without sparse keypoints | SuperPoint + LightGlue + RANSAC (`src/matcher.py`, `src/geometric_verify.py`) |
+| Scale Variation | Hierarchical coarse-to-fine matching → progressively bridges the ~320× resolution gap (IIRS 80 m vs OHRC 0.25 m) | ✅ 3-stage hierarchical matching (`src/hierarchical.py`) |
+| Cross-sensor appearance | DINOv2 embeddings guide matching | DINOv2 ViT-S/14 similarity score + heatmap only; does not yet guide matching |
+| Textureless regions | SAM (Segment Anything Model) masks → constrains matches to geologically distinct zones | ❌ Not implemented |
+| Match distribution | SAM region-aware sampling → ensures uniform spatial distribution, not edge clustering | 4×4 grid uniformity check (measures, does not resample) |
+| Confidence | Monte Carlo Dropout → uncertainty score on every tie-point | ✅ MC Dropout: test-time dropout injected into LightGlue's transformer layers (`src/uncertainty.py`) |
 
 ### Full Pipeline: Data → Intelligence → Decision → Action
 
@@ -114,7 +115,7 @@ Registered image pair (GeoTIFF)
 Tie-point dataset with confidence intervals
 Evaluation report: RMSE + Inlier Count + Inlier Ratio
 GIS overlay visualization (QGIS / Folium)
-Streamlit demo dashboard
+Command-line demo + saved visual dashboard (PNG)
 ```
 
 ---
@@ -140,7 +141,6 @@ Streamlit demo dashboard
 - **PyTorch** — Model training and fine-tuning
 - **ONNX Runtime** — Optimized inference
 - **QGIS / Folium** — GIS output overlay
-- **Streamlit** — Interactive demo dashboard
 - **Weights & Biases** — Experiment tracking
 
 ### Evaluation Metrics (as per ISRO requirement)
@@ -178,14 +178,14 @@ Streamlit demo dashboard
 
 ## 📋 Why This Wins (Judge's Scorecard)
 
-1. ✅ **Real ISRO Data** — PRADAN Level-2 GeoTIFFs, not synthetic/dummy data
+1. ✅ **Real ISRO Data** — PRADAN OHRC data in `data/real/` (the 3-sensor demo mode still uses simulated sensor images)
 2. ✅ **Not a chatbot/wrapper** — Deep CV pipeline, cannot be replicated with an API call
 3. ✅ **Addresses all 3 stated challenges** — Illumination, Viewpoint, Scale — each with a specific technical solution
-4. ✅ **Physics-grounded** — SPICE kernels, not approximate sun-angle estimation
+4. 🔄 **Physics-grounded** — SPICE-based sun-angle correction (planned; prototype uses CLAHE)
 5. ✅ **Their exact deliverables** — RMSE + inlier count + inlier ratio, registered output
-6. ✅ **Uniform distribution explicitly handled** — Most teams miss this requirement
+6. ✅ **Uniform distribution explicitly measured** — grid coverage check today, SAM region sampling planned
 7. ✅ **Full pipeline demonstrated** — Data → Intelligence → Decision → Action, every stage real
-8. ✅ **Measurable output** — Sub-pixel accuracy, quantifiable vs. SIFT/ORB baseline
+8. 🔄 **Measurable output** — RMSE / inlier metrics computed today; SIFT/ORB baseline comparison still to be run
 9. ✅ **National strategic value** — Supports Chandrayaan-4, Gaganyaan, future ISRO missions
 
 ---
@@ -199,7 +199,7 @@ Streamlit demo dashboard
 | **TiePoint** | Exact geodesy term for matched features |
 | **SubPixel** | Your core accuracy metric, own it |
 | **ShadowMatch** | References the sun-angle challenge |
-| **400X** | The scale gap you're solving |
+| **320X** | The scale gap you're solving (IIRS 80 m → OHRC 0.25 m) |
 | **Vikram's Eye** | After Chandrayaan-2 lander, emotional + technical |
 
 ---
@@ -209,39 +209,59 @@ Streamlit demo dashboard
 - Not a chatbot
 - Not a generic LLM wrapper
 - Not a UI dashboard only
-- Not using dummy/synthetic lunar data
+- Not relying only on synthetic data (real PRADAN OHRC included; synthetic pairs are used for tests)
 - Not solving a vague "AI for space" problem
 
 ---
 
 ## 📁 Project Files
 
-| File | Status | Location |
-|---|---|---|
-| **This README** | ✅ Active | `/Users/dhruv/sih/README.md` |
-| **PPT v1 (Workspace)** | ❌ Deleted | Was at `/Users/dhruv/sih/SIH2026_Chandrayaan2_Presentation.pptx` |
-| **PPT v1 (Desktop)** | ❌ Deleted | Was at `/Users/dhruv/Desktop/SIH2026_Chandrayaan2_Presentation.pptx` |
-| **PPT Generator Script (v1)** | ⚠️ Old — do not use | `/Users/dhruv/.gemini/antigravity/brain/7bc27164-72e6-4f66-9628-3d18869a54e0/scratch/generate_ppt.py` |
-| **SIH Analysis Notes** | ✅ Active | `/Users/dhruv/.gemini/antigravity/brain/7bc27164-72e6-4f66-9628-3d18869a54e0/sih2026_best_picks.md` |
-| **PPT v2 (Pending)** | 🔄 To be built | `/Users/dhruv/sih/SIH2026_Chandrayaan2_v2.pptx` |
+| Path | What it is |
+|---|---|
+| `run_demo.py` | Command-line demo of the full pipeline (tuning flags: `--clahe-clip`, `--ransac-thresh`, `--hierarchical`, `--no-mc-dropout`) |
+| `src/pipeline.py` | End-to-end registration pipeline |
+| `src/matcher.py` | SuperPoint + LightGlue matching, DINOv2 similarity |
+| `src/uncertainty.py` | MC Dropout tie-point uncertainty |
+| `src/hierarchical.py` | 3-stage coarse-to-fine matching |
+| `src/geometric_verify.py` | RANSAC homography + uniformity check |
+| `src/evaluation.py` | RMSE / inlier count / inlier ratio report |
+| `src/config.py` | `MODEL_SIZE = "light"` / `"full"` switch |
+| `data/real/` | Real PRADAN OHRC patches and real lunar image pairs |
+| `data/sample/` | Simulated OHRC / TMC-2 / IIRS images for the 3-sensor demo |
+| `tests/` | Pytest suite (MC Dropout, CLI) |
+| `PROTOTYPE_NOTES.md` | Light vs full model variants and the engineering decision log |
 
-> ⚠️ **PPT v1 was deleted on Aug 23, 2026.** It used incorrect framing (cross-sensor matching).
-> New PPT v2 must use corrected framing: **image registration to a lunar reference basemap**, addressing ISRO's 3 exact challenges (illumination, viewpoint, scale), with RMSE / inlier count / inlier ratio as deliverables.
+---
+
+## ▶️ Running Locally
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt pytest
+.venv/bin/python run_demo.py                       # synthetic pair, results in output/
+.venv/bin/python run_demo.py --source a.png --reference b.png --hierarchical
+.venv/bin/pytest
+```
+
+The first run downloads DINOv2 (via `torch.hub`) and the SuperPoint/LightGlue weights.
 
 ---
 
 ## 🗓️ Next Steps
 
-- [ ] Register on sih.gov.in with SPOC and select this problem statement
-- [ ] Download Chandrayaan-2 Level-2 data from ISRO PRADAN portal
-- [ ] Set up LoFTR + DINOv2 + SpiceyPy environment
-- [ ] Fine-tune DINOv2 on lunar image patches
+- [x] Idea submission prepared (PS 26166, team Lunar Lens)
+- [x] Download sample Chandrayaan-2 OHRC data from ISRO PRADAN portal
+- [x] Implement hierarchical coarse-to-fine pipeline
+- [x] Command-line demo with saved visual dashboard
+- [x] Evaluation metrics (RMSE, inlier count, inlier ratio)
+- [x] MC Dropout tie-point uncertainty
+- [ ] Download TMC-2 and IIRS data so the 3-sensor mode runs on real imagery
 - [ ] Build SPICE-based sun-angle correction module
-- [ ] Implement hierarchical coarse-to-fine pipeline
-- [ ] Integrate SAM for region masking
-- [ ] Build Streamlit demo dashboard
-- [ ] Add team name to PPT title slide
-- [ ] Finalize evaluation metrics (RMSE, inlier count, inlier ratio)
+- [ ] Use DINOv2 embeddings to guide matching; fine-tune on lunar patches
+- [ ] Integrate SAM for region masking and uniform sampling
+- [ ] Add LoFTR as the dense matcher on the GPU machine
+- [ ] Run the SIFT/ORB baseline comparison
+- [ ] GeoTIFF output with CRS (GDAL/Rasterio)
 
 ---
 
@@ -259,4 +279,4 @@ Streamlit demo dashboard
 
 ---
 
-*Last updated: August 23, 2026 | SIH 2026 — Space Technology — Software*
+*Last updated: October 4, 2026 | SIH 2026 — Space Technology — Software*

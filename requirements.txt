@@ -21,8 +21,5 @@ scikit-image>=0.21.0
 # Visualization
 matplotlib>=3.7.0
 
-# Demo
-streamlit>=1.28.0
-
 # Utilities
 tqdm>=4.65.0

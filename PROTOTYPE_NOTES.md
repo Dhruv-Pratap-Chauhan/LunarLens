@@ -23,7 +23,7 @@
 | **SPICE Kernels** | CLAHE stand-in (light) | NASA SpiceyPy (original) | When we have ISRO PRADAN data |
 | **GIS Output** | PNG overlay (light) | GeoTIFF + Folium (original) | When we have real georeferenced data |
 
-> **How to switch:** Change `DEVICE = "cuda"` and `MODEL_SIZE = "full"` in `config.py`. Everything scales up automatically.
+> **How to switch:** Change `DEVICE = "cuda"` and `MODEL_SIZE = "full"` in `config.py`. Model size, image size and MC passes scale up automatically. SAM is **not** implemented yet — the `sam_enabled` flag is not read by any code.
 
 ## 💻 Development Machines
 
@@ -44,7 +44,7 @@
 | **Cross-Modal Embeddings** | ✅ **DINOv2 ViT-S/14** (~85MB) | DINOv2 ViT-B/14 (~330MB) | ViT-S fits in 8GB, ViT-B needs more |
 | **Segmentation (SAM)** | ❌ Skipped in v1 prototype | SAM ViT-B (~375MB) | Too heavy for 8GB with other models loaded |
 | **RANSAC** | ✅ cv2.findHomography | Same | CPU-only, runs anywhere |
-| **Uncertainty (MC Dropout)**| ✅ **10 forward passes** | 50 forward passes | Fewer passes = less memory |
+| **Uncertainty (MC Dropout)**| ✅ **10 passes, p=0.01** | 50 passes, p=0.01 | Fewer passes = less memory |
 | **Image Resolution** | Downscaled to 1024×1024 max | Full resolution (up to 4096×4096) | Memory constraint |
 | **Scale Variation** | ✅ **Hierarchical 3-Stage** | Hierarchical 5-Stage Tiled | 3-stage (256/512/1024) works on M1 |
 
@@ -103,7 +103,6 @@ kornia             — Geometric transforms, feature matching utils
 lightglue          — LightGlue + SuperPoint (pip install git+...)
 matplotlib         — Visualization
 rasterio           — GeoTIFF I/O (if using real ISRO data)
-streamlit          — Demo dashboard
 Pillow             — Image handling
 ```
 
@@ -134,7 +133,11 @@ Pillow             — Image handling
 | Aug 25, 2026 | Use CLAHE for illumination correction | Stand-in for SPICE until we have real orbital data |
 | Aug 25, 2026 | Max image resolution 1024px on M1 | Memory constraint |
 | Aug 25, 2026 | Dev on M1, final on RTX 5050 laptop | Build light → scale up |
+| Oct 4, 2026 | MC Dropout = test-time dropout injected at the GELU of every LightGlue transformer FFN (`src/uncertainty.py`) | LightGlue has no dropout layers; the earlier version only added Gaussian noise to descriptors |
+| Oct 4, 2026 | Dropout rate p = 0.01 | p ≥ 0.05 collapses LightGlue (717 → ~150 matches/pass); at 0.01, >5 px outliers are 0.9% of the high-confidence half vs 11.4% of the low-confidence half on the synthetic pair |
+| Oct 4, 2026 | Confidence = match rate across passes ÷ (1 + positional σ) | Most dropout variability is matches dropping in/out, not moving; σ alone rated flickering matches as fully confident |
+| Oct 4, 2026 | Removed the Streamlit dashboard; `run_demo.py` is the interface (tuning via CLI flags) | Not needed for the project; keeps the repo to the pipeline itself |
 
 ---
 
-*Last updated: August 25, 2026*
+*Last updated: October 4, 2026*

@@ -11,7 +11,7 @@ progressively narrowing the search window:
 import cv2
 import numpy as np
 from src.config import DEVICE, get_model_config
-from src.geometric_verify import ransac_homography, compute_reprojection_errors
+from src.geometric_verify import ransac_homography, compute_reprojection_errors, check_distribution_uniformity
 
 
 class HierarchicalMatcher:
@@ -45,21 +45,22 @@ class HierarchicalMatcher:
             [0, 0, 1]
         ], dtype=np.float64)
 
-    def _run_stage(self, source, reference, stage_name, resolution_label):
-        """Run a single matching + RANSAC stage. Returns (match_result, ransac_result, rmse)."""
+    def _run_stage(self, source, reference, stage_name, resolution_label, ransac_threshold=None):
+        """Run a single matching + RANSAC stage. Returns (match_result, ransac_result, rmse, errors)."""
         match_result = self.matcher.match(source, reference)
         n = match_result["num_matches"]
 
         if n < 10:
-            return match_result, None, float('inf')
+            return match_result, None, float('inf'), np.array([])
 
         ransac_result = ransac_homography(
             match_result["source_keypoints"],
-            match_result["reference_keypoints"]
+            match_result["reference_keypoints"],
+            threshold=ransac_threshold
         )
         H = ransac_result["homography"]
         if H is None:
-            return match_result, ransac_result, float('inf')
+            return match_result, ransac_result, float('inf'), np.array([])
 
         errors = compute_reprojection_errors(
             ransac_result["inlier_src_pts"],
@@ -68,10 +69,11 @@ class HierarchicalMatcher:
         )
         rmse = float(np.sqrt(np.mean(errors ** 2))) if len(errors) > 0 else float('inf')
 
-        return match_result, ransac_result, rmse
+        return match_result, ransac_result, rmse, errors
 
     def match_hierarchical(self, source: np.ndarray,
-                            reference: np.ndarray) -> dict:
+                            reference: np.ndarray,
+                            ransac_threshold: float = None) -> dict:
         """
         Run 3-stage hierarchical coarse-to-fine matching.
 
@@ -96,7 +98,7 @@ class HierarchicalMatcher:
         src_c, s_src_c = self._resize_image(source, 256)
         ref_c, s_ref_c = self._resize_image(reference, 256)
 
-        match_c, ransac_c, rmse_c = self._run_stage(src_c, ref_c, "Coarse", "256px")
+        match_c, ransac_c, rmse_c, _ = self._run_stage(src_c, ref_c, "Coarse", "256px", ransac_threshold)
 
         if ransac_c is not None and ransac_c["homography"] is not None:
             H1 = ransac_c["homography"]
@@ -139,7 +141,7 @@ class HierarchicalMatcher:
         h_m, w_m = ref_m.shape[:2]
         warped_m = cv2.warpPerspective(src_m, H1_m, (w_m, h_m))
 
-        match_m, ransac_m, rmse_m = self._run_stage(warped_m, ref_m, "Medium", "512px")
+        match_m, ransac_m, rmse_m, _ = self._run_stage(warped_m, ref_m, "Medium", "512px", ransac_threshold)
 
         if ransac_m is not None and ransac_m["homography"] is not None:
             H2 = ransac_m["homography"]
@@ -172,7 +174,7 @@ class HierarchicalMatcher:
         h_f, w_f = ref_f.shape[:2]
         warped_f = cv2.warpPerspective(src_f, H_prev_f, (w_f, h_f))
 
-        match_f, ransac_f, rmse_f = self._run_stage(warped_f, ref_f, "Fine", "1024px")
+        match_f, ransac_f, rmse_f, errors_f = self._run_stage(warped_f, ref_f, "Fine", "1024px", ransac_threshold)
 
         if ransac_f is not None and ransac_f["homography"] is not None:
             H3 = ransac_f["homography"]
@@ -184,7 +186,11 @@ class HierarchicalMatcher:
             # Enrich ransac_f with full metrics before returning it
             final_verify = dict(ransac_f)
             final_verify["homography"] = H_fine_orig
-            final_verify["mean_reproj_error"] = rmse_f
+            final_verify["mean_reproj_error"] = float(errors_f.mean())
+            final_verify["reprojection_errors"] = errors_f
+            final_verify["distribution"] = check_distribution_uniformity(
+                ransac_f["inlier_src_pts"], warped_f.shape
+            )
             
             stages.append({
                 "name": "Fine", "resolution": "1024px",

@@ -105,7 +105,7 @@ def preprocess_for_matching(img: np.ndarray, clip_limit: float = 3.0) -> np.ndar
     
     Args:
         img: Grayscale image (float32 [0,1])
-        clip_limit: CLAHE contrast clip limit (configurable via sidebar)
+        clip_limit: CLAHE contrast clip limit
     
     Returns:
         Preprocessed image ready for feature matching
@@ -133,7 +133,7 @@ def preprocess_pair(source: np.ndarray, reference: np.ndarray,
     Args:
         source: Source grayscale image
         reference: Reference grayscale image
-        clip_limit: CLAHE contrast clip limit (configurable via sidebar)
+        clip_limit: CLAHE contrast clip limit
     
     Returns:
         (preprocessed_source, preprocessed_reference)
